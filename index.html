@@ -70,7 +70,9 @@ const URLQ=new URLSearchParams(location.search);
 const CLASS_MODE=URLQ.get('class')==='1';   // class syncing (teacher controls headsets) only with ?class=1; kept for the escape room
 const SEC_EXTRA={joints:['c1c2']};         // views shown in more than one section page
 const PAGE_SEC=['bone','skull','spine','upper','lower','joints'].includes(URLQ.get('sec'))?URLQ.get('sec'):null;
-function goSection(id){ if(CLASS_MODE||id===PAGE_SEC){ if(!state.phase) setPhase('teach'); setModule(MODULES.findIndex(m=>m.sec===id)); } else location.href=secURL(id); }
+function goSection(id){ if(!CLASS_MODE){ (SEC_EXTRA[id]||[]).forEach(mid=>{ const m=MODULES.find(m=>m.id===mid); if(m) m.sec=id; }); try{ history.replaceState(null,'',secURL(id)); }catch(e){} }
+  if(!state.phase) setPhase('teach'); setModule(MODULES.findIndex(m=>m.sec===id)); }
+function goHome(){ try{ if(!CLASS_MODE) history.replaceState(null,'',secURL(null)); }catch(e){} setPhase(null); }
 function secURL(id){ const p=new URLSearchParams(location.search); ['s','c','h'].forEach(k=>p.delete(k)); if(id) p.set('sec',id); else p.delete('sec'); const q=p.toString(); return location.pathname+(q?'?'+q:''); }
 const MODULES = [
   { id:'shapes', sec:'bone', vshort:'Bone shapes', short:'Shapes', title:'Classifying bones by shape',
@@ -314,10 +316,10 @@ AFRAME.registerComponent('wrist-menu',{
     [...this.root.children].forEach(c=>c.remove());
     const views=MODULES.map((v,i)=>[v,i]).filter(([v])=>v.sec===m.sec).slice(0,6);
     const items=views.map(([v,i])=>({label:v.vshort,fn:()=>setModule(i)})).concat([
-      {label:'Recenter',fn:()=>placeHere()},{label:'Reset',fn:()=>resetAll()},{label:'Home',fn:()=>{ if(PAGE_SEC&&!CLASS_MODE) location.href=secURL(null); else setPhase(null); }},
+      {label:'Recenter',fn:()=>placeHere()},{label:'Reset',fn:()=>resetAll()},{label:'Home',fn:()=>goHome()},
       {label:'Text +',fn:()=>setTextScale(1.25)},{label:'Text −',fn:()=>setTextScale(.8)}]);
     const rows=Math.ceil(items.length/3);
-    items.forEach((it,k)=>button(this.root,{label:it.label,w:.095,h:.045,pos:`${(k%3-1)*.102} ${(rows-1)/2*.052-Math.floor(k/3)*.052} 0`,onClick:it.fn}));
+    items.forEach((it,k)=>button(this.root,{label:it.label,w:.115,h:.056,pos:`${(k%3-1)*.124} ${(rows-1)/2*.064-Math.floor(k/3)*.064} 0`,onClick:it.fn}));
     setTimeout(()=>this.setOn(this.on,true),0); },
   setOn(v,force){ if(!this.root||(this.on===v&&!force)) return; this.on=v; this.root.object3D.visible=v;
     this.root.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',v)); refreshRays(); },
@@ -327,9 +329,28 @@ AFRAME.registerComponent('wrist-menu',{
       if(f!==null&&f>1.6){ const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld(); const J=h.jointPoses, P=i=>new THREE.Vector3(J[i*16+12],J[i*16+13],J[i*16+14]).applyMatrix4(rig.matrixWorld);
         const w=P(0), a=P(6).sub(w), b=P(21).sub(w), n=new THREE.Vector3().crossVectors(a,b).normalize(), palm=P(10), head=new THREE.Vector3(); this.el.sceneEl.camera.getWorldPosition(head);
         const toHead=head.clone().sub(palm).normalize();
-        if(n.dot(toHead)>.55){ want=true; this.build(); const pos=palm.clone().add(toHead.clone().multiplyScalar(.05)).add(new THREE.Vector3(0,.12,0)); const o=this.root.object3D; o.position.copy(pos); o.lookAt(head); } } }
-    if(want){ this.shownT=now; if(!this.on) this.setOn(true); } else if(this.on&&now-this.shownT>500) this.setOn(false); }
+        if(n.dot(toHead)>(this.on?.25:.45)){ want=true; this.build(); const pos=palm.clone().add(toHead.clone().multiplyScalar(.06)).add(new THREE.Vector3(0,.15,0)); const o=this.root.object3D;
+          if(!this.on||o.position.distanceTo(pos)>.1){ o.position.copy(pos); o.lookAt(head); } } } }
+    // keep it open while the right fingertip is near it, so pressing never closes it
+    if(!want&&this.on){ const rh=document.getElementById('rhand'), HR=rh&&rh.components['hand-ray']; const mp=new THREE.Vector3(); this.root.object3D.getWorldPosition(mp); if(HR&&HR.tip&&HR.tip.distanceTo(mp)<.25) want=true; }
+    if(want){ this.shownT=now; if(!this.on) this.setOn(true); } else if(this.on&&now-this.shownT>900) this.setOn(false); }
 });
+const DEBUG=URLQ.get('debug')==='1';
+AFRAME.registerComponent('grab-debug',{
+  init(){ if(!DEBUG) return; this.cv=document.createElement('canvas'); this.cv.width=512; this.cv.height=160; this.tex=new THREE.CanvasTexture(this.cv);
+    this.sp=new THREE.Sprite(new THREE.SpriteMaterial({map:this.tex,depthTest:false,transparent:true})); this.sp.scale.set(.16,.05,1); this.sp.renderOrder=1000; this.el.sceneEl.object3D.add(this.sp); this.t=0; },
+  tick(){ if(!DEBUG) return; const now=performance.now(); if(now<this.t) return; this.t=now+150;
+    const hg=this.el.components['hand-grab']; if(!hg){ return; } const p=new THREE.Vector3(), q=new THREE.Quaternion();
+    if(!hg.pose(p,q)){ this.sp.visible=false; return; } this.sp.visible=true; this.sp.position.copy(p).add(new THREE.Vector3(0,.12,0));
+    const f=hg.data.controller?null:fistAmount(this.el), tg=hg.closed?null:hg.target(), H=GRAB.held[hg.data.hand];
+    const held=H?(H.P.whole?'whole model':H.P.panel?(H.P.panel.isCard?'name card':H.P.panel===diagramPanel?'figure':'text box'):(H.P.node||'bone')):'nothing';
+    const c=this.cv.getContext('2d'); c.clearRect(0,0,512,160); c.fillStyle='rgba(20,18,24,.85)'; c.fillRect(0,0,512,160); c.fillStyle='#fff'; c.font='600 30px system-ui';
+    c.fillText(`${hg.data.hand}${hg.data.controller?' controller':' hand'}: ${hg.closed?'CLOSED':'open'}${f!==null?'  fist '+f.toFixed(2):''}`,14,42);
+    c.fillText(`would grab: ${tg||'—'}`,14,88); c.fillText(`holding: ${held}`,14,134); this.tex.needsUpdate=true; }
+});
+AFRAME.registerComponent('ar-keeper',{ tick(){ const sc=this.el; if(!sc.is('ar-mode')) return;
+  if(sc.object3D.background) sc.object3D.background=null;
+  document.querySelectorAll('a-sky,#floor').forEach(x=>{ if(x.object3D.visible) x.object3D.visible=false; }); } });
 AFRAME.registerComponent('hand-ghost',{
   init(){ this.mat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.28,depthTest:false,depthWrite:false});
     this.tips=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.55,depthTest:false,depthWrite:false});
@@ -415,9 +436,39 @@ AFRAME.registerComponent('hand-ray', {
     if(this.down&&this.down.dragTick) this.down.dragTick(this.rc.ray);
   }
 });
+/* Controller pointer: the laser comes straight from the headset's own pointing pose for each controller
+   (WebXR targetRaySpace), so it lines up with the real Quest 3 controllers. Short reach (60 cm); trigger clicks. */
+AFRAME.registerComponent('ctrl-ray',{
+  init(){ this.rc=new THREE.Raycaster(); this.rc.far=.6; this.rc.firstHitOnly=true; this.hit=null; this.lastI=null; this.down=null; this.M=new THREE.Matrix4(); this.org=new THREE.Vector3(); this.dir=new THREE.Vector3();
+    const g=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,0,0,-1],3));
+    this.line=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xff8a4c,transparent:true,opacity:.9,depthTest:false})); this.line.renderOrder=998; this.line.frustumCulled=false; this.line.visible=false; this.line.raycast=()=>{};
+    this.el.sceneEl.object3D.add(this.line);
+    this.el.addEventListener('triggerdown',()=>{ if(this.hit){ this.down=this.hit; this.hit.emit('mousedown',{cursorEl:this.el,intersection:this.lastI}); } });
+    this.el.addEventListener('triggerup',()=>{ const d=this.down; if(!d) return; this.down=null; d.emit('mouseup',{cursorEl:this.el}); if(d===this.hit) d.emit('click',{cursorEl:this.el,intersection:this.lastI}); });
+    // switch off A-Frame's own laser and cursor on this controller
+    const off=()=>{ try{ this.el.setAttribute('raycaster',{enabled:false,showLine:false}); }catch(e){} }; this.el.addEventListener('loaded',off); setTimeout(off,0); },
+  clear(){ this.line.visible=false; if(this.hit){ this.hit.emit('mouseleave',{cursorEl:this.el}); this.hit=null; } this.lastI=null; },
+  tick(){ const sc=this.el.sceneEl, tc=this.el.components['tracked-controls'], src=tc&&tc.controller, fr=sc.frame;
+    if(!src||src.hand||!fr||!sc.renderer.xr.isPresenting){ this.clear(); return; }
+    let pose=null; try{ pose=fr.getPose(src.targetRaySpace,sc.renderer.xr.getReferenceSpace()); }catch(e){}
+    if(!pose){ this.clear(); return; }
+    const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld();
+    this.M.fromArray(pose.transform.matrix).premultiply(rig.matrixWorld); this.org.setFromMatrixPosition(this.M); this.dir.set(0,0,-1).transformDirection(this.M);
+    this.rc.set(this.org,this.dir);
+    const now=performance.now();
+    if(this.genSeen!==RAY_GEN||!(now<this.listT)){ this.genSeen=RAY_GEN; this.listT=now+400; this.objList=[]; document.querySelectorAll('.clickable').forEach(e=>{ if(e.object3D&&isShown(e)) this.objList.push(e.object3D); }); }
+    let el=null, I=null;
+    for(const x of this.rc.intersectObjects(this.objList,true)){ let o=x.object; while(o&&!o.el) o=o.parent; if(o&&o.el&&isShown(o.el)){ el=o.el; while(el&&!el.classList.contains('clickable')) el=el.parentEl; if(el){ I=x; break; } } }
+    this.lastI=I;
+    if(el!==this.hit){ if(this.hit) this.hit.emit('mouseleave',{cursorEl:this.el}); if(el) el.emit('mouseenter',{cursorEl:this.el,intersection:I}); this.hit=el; }
+    const len=I?I.distance:this.rc.far, p=this.line.geometry.attributes.position;
+    p.setXYZ(0,this.org.x,this.org.y,this.org.z); p.setXYZ(1,this.org.x+this.dir.x*len,this.org.y+this.dir.y*len,this.org.z+this.dir.z*len); p.needsUpdate=true; this.line.visible=true;
+    if(this.down&&this.down.dragTick) this.down.dragTick(this.rc.ray); }
+});
 function rayOf(cursorEl){
   if(!cursorEl) return null;
   if(cursorEl.components['hand-ray']) return cursorEl.components['hand-ray'].rc.ray;
+  if(cursorEl.components['ctrl-ray']) return cursorEl.components['ctrl-ray'].rc.ray;
   const r=cursorEl.components.raycaster; return r ? r.raycaster.ray : null;
 }
 
@@ -786,6 +837,7 @@ function realBuild(g,key){
   // Pull out a bone: pinch (or press) on it and move a little; a quick pinch just names it
   e.addEventListener('mousedown',ev=>{
     if(!PULLABLE.has(key)) return;
+    if(ev.detail&&ev.detail.cursorEl&&ev.detail.cursorEl.components&&ev.detail.cursorEl.components['hand-ray']) return;
     const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; const n=obj&&obj.userData.node; if(!n||!e.groups[n]) return;
     g.pulled=g.pulled||{}; if(g.pulled[n]) return pullStart(g,n,ev);
     const src=ev.detail.cursorEl, r0=rayOf(src); if(!r0) return; const d0=r0.direction.clone();
@@ -931,7 +983,23 @@ AFRAME.registerComponent('hand-grab',{
       this.el.addEventListener('gripup',()=>{ this.closed=false; this.release(); });
       this.el.addEventListener('thumbstickmoved',ev=>{ this.stick.x=ev.detail.x||0; this.stick.y=ev.detail.y||0; });
     } },
-  pose(pos,quat){ if(this.data.controller){ const o=this.el.object3D; if(!o.visible&&!this.closed) return false; o.updateMatrixWorld(); o.matrixWorld.decompose(pos,quat,new THREE.Vector3()); return true; } return palmWorld(this.el,pos,quat); },
+  pose(pos,quat){ if(this.data.controller){
+      // the controller's grip pose straight from the headset, when it is available
+      const sc=this.el.sceneEl, tc=this.el.components['tracked-controls'], src=tc&&tc.controller, fr=sc.frame;
+      if(src&&!src.hand&&src.gripSpace&&fr&&sc.renderer.xr.isPresenting){ let ps=null; try{ ps=fr.getPose(src.gripSpace,sc.renderer.xr.getReferenceSpace()); }catch(e){}
+        if(ps){ const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld(); new THREE.Matrix4().fromArray(ps.transform.matrix).premultiply(rig.matrixWorld).decompose(pos,quat,new THREE.Vector3()); return true; } }
+      const o=this.el.object3D; if(!o.visible&&!this.closed) return false; o.updateMatrixWorld(); o.matrixWorld.decompose(pos,quat,new THREE.Vector3()); return true; } return palmWorld(this.el,pos,quat); },
+  safePos(H,want){
+    // a hand that jumps more than 20 cm in one frame is a tracking glitch: hold still (up to half a second)
+    if(H.lastWant&&want.distanceTo(H.lastWant)>.2&&(H.jumps=(H.jumps||0)+1)<36) return null;
+    H.jumps=0; H.lastWant=want.clone();
+    const cur=new THREE.Vector3(); H.P.carrier.getWorldPosition(cur); const pos=cur.lerp(want,.6);
+    // never behind you, never out of reach
+    const cam=this.el.sceneEl.camera, head=new THREE.Vector3(), fwd=new THREE.Vector3(); cam.getWorldPosition(head); cam.getWorldDirection(fwd); fwd.y=0; if(fwd.lengthSq()<1e-6) fwd.set(0,0,-1); fwd.normalize();
+    const v=pos.clone().sub(head); v.y=0; const ahead=v.dot(fwd); if(ahead<.2) pos.addScaledVector(fwd,.2-ahead);
+    if(!H.maxD){ const c0=new THREE.Vector3(); H.P.carrier.getWorldPosition(c0); H.maxD=Math.max(1.6,c0.distanceTo(head)+.05); }
+    const d=pos.clone().sub(head); if(d.length()>H.maxD) pos.copy(head).addScaledVector(d.normalize(),H.maxD);
+    return pos; },
   otherPose(pos,quat){ const side=this.data.hand==='right'?'left':'right', el=GRAB.els[side]; const c=el&&el.components['hand-grab']; return c?c.pose(pos,quat):false; },
   tick(t,dt){
     if(!this.data.controller){
@@ -968,14 +1036,13 @@ AFRAME.registerComponent('hand-grab',{
     if(this.data.controller){ const sy=this.stick.y, sx=this.stick.x;
       if(Math.abs(sy)>.2){ const len=H.relPos.length(); const nl=Math.max(.06,Math.min(2.5,len+sy*dt*.0012)); if(len>.001) H.relPos.multiplyScalar(nl/len); else H.relPos.set(0,0,-nl); }
       if(Math.abs(sx)>.2) H.P.carrier.scale.setScalar(Math.max(.5,Math.min(5,H.P.carrier.scale.x*(1+sx*dt*.0015)))); }
-    if(H.P.noRot){ const pos=this.pp.clone().add(H.relPos); pos.y=Math.max(.35,Math.min(2.3,pos.y)); let q=H.P.q0;
+    if(H.P.noRot){ const pos=this.safePos(H,this.pp.clone().add(H.relPos)); if(!pos) return; pos.y=Math.max(.35,Math.min(2.3,pos.y)); let q=H.P.q0;
       if(H.P.face){ const hd=new THREE.Vector3(); this.el.sceneEl.camera.getWorldPosition(hd); q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.atan2(hd.x-pos.x,hd.z-pos.z)); }
       setCarrierWorld(H.P,pos,q); return; }
-    { const pos=this.pp.clone().add(H.relPos.clone().applyQuaternion(this.pq)); pos.y=Math.max(.1,pos.y); setCarrierWorld(H.P,pos,this.pq.clone().multiply(H.relQ)); }
+    { const pos=this.safePos(H,this.pp.clone().add(H.relPos.clone().applyQuaternion(this.pq))); if(!pos) return; pos.y=Math.max(.3,pos.y); setCarrierWorld(H.P,pos,this.pq.clone().multiply(H.relQ)); }
   },
   pointedNode(g){
-    if(this.data.controller){ const rc=this.el.components.raycaster; const I=rc&&rc.intersections&&rc.intersections[0]; if(!I) return null;
-      let o=I.object; const n=o.userData.node; while(o&&!o.el) o=o.parent; return (o&&o.el===g.e&&n&&g.e.groups[n])?n:null; }
+    if(this.data.controller){ const cr=this.el.components['ctrl-ray'], I=cr&&cr.lastI; const n=I&&I.object&&I.object.userData.node; return (n&&cr.hit===g.e&&g.e.groups[n])?n:null; }
     const HR=this.el.components['hand-ray']; const I=HR&&HR.lastI; const n=I&&I.object&&I.object.userData.node; return (n&&HR.hit===g.e&&g.e.groups[n])?n:null;
   },
   ringHit(){ if(!stand||!holder||!holder.object3D.visible) return false;
@@ -1015,7 +1082,7 @@ AFRAME.registerComponent('hand-grab',{
     return best;
   },
   pointedEl(){
-    if(this.data.controller){ const rc=this.el.components.raycaster, I=rc&&rc.intersections&&rc.intersections[0]; let o=I&&I.object; while(o&&!o.el) o=o.parent; return o&&o.el; }
+    if(this.data.controller){ const cr=this.el.components['ctrl-ray']; return cr&&cr.hit; }
     const HR=this.el.components['hand-ray']; return HR&&HR.hit;
   },
   buzz(){ try{ const tc=this.el.components['tracked-controls'], gp=tc&&tc.controller&&tc.controller.gamepad, a=gp&&gp.hapticActuators&&gp.hapticActuators[0]; a&&a.pulse(.5,40); }catch(e){} },
@@ -1427,7 +1494,7 @@ function buildDashboard(){
   toolBar3D=ent(teachRoot,{position:'0 .96 .3',rotation:'-40 0 0'});
   // one navigation row: Sections menu, this section's views, Reset, Place here. Tools go in the row(s) below.
   secMenu=ent(toolBar3D,{position:'0 .23 .01'}); secMenu.object3D.visible=false;
-  const items=SECTIONS.map(S=>({label:S.short,fn:()=>goSection(S.id),sec:true})).concat([{label:'Credits',fn:()=>showCredits(true)},{label:'Home',fn:()=>{ if(PAGE_SEC&&!CLASS_MODE) location.href=secURL(null); else setPhase(null); }},{label:'Text bigger',fn:()=>setTextScale(1.25),stay:true},{label:'Text smaller',fn:()=>setTextScale(.8),stay:true}]);
+  const items=SECTIONS.map(S=>({label:S.short,fn:()=>goSection(S.id),sec:true})).concat([{label:'Credits',fn:()=>showCredits(true)},{label:'Home',fn:()=>goHome()},{label:'Text bigger',fn:()=>setTextScale(1.25),stay:true},{label:'Text smaller',fn:()=>setTextScale(.8),stay:true}]);
   items.forEach((it,i)=>{ const b=button(secMenu,{label:it.label,w:.17,h:.055,pos:`${(i%4-1.5)*.18} ${.07-Math.floor(i/4)*.07} 0`,onClick:()=>{ if(!it.stay) toggleSecMenu(false); it.fn(); }}); if(it.sec) modBtns3D.push(b); });
   secBtn=button(toolBar3D,{label:'Sections',w:.17,h:.055,pos:'-.52 .08 0',onClick:()=>toggleSecMenu()});
   button(toolBar3D,{label:'Reset',w:.11,h:.055,pos:'.42 .08 0',onClick:()=>resetAll()});
@@ -1581,7 +1648,7 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
-const APP_BUILD=21;
+const APP_BUILD=23;
 // Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
 function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
@@ -2041,7 +2108,7 @@ AFRAME.registerComponent('app',{
 <dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
 <div id="toast" role="status"></div>
 
-<a-scene id="scene" xr-mode-ui="XRMode: ar" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30; interval: 33" loading-screen="enabled: false" app>
+<a-scene id="scene" ar-keeper xr-mode-ui="XRMode: ar" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30; interval: 33" loading-screen="enabled: false" app>
   <a-sky color="#201d26" hide-on-enter-ar></a-sky>
   <a-entity light="type: ambient; intensity: 0.75"></a-entity>
   <a-entity light="type: directional; intensity: 1.2" position="1 3 2"></a-entity>
@@ -2049,10 +2116,10 @@ AFRAME.registerComponent('app',{
   <a-entity id="floor" geometry="primitive: circle; radius: 3" material="color: #2a2631" rotation="-90 0 0" hide-on-enter-ar></a-entity>
   <a-entity id="rig">
     <a-entity id="cam" camera position="-0.28 1.55 0.38" look-controls="pointerLockEnabled: false" wasd-controls="acceleration: 18"></a-entity>
-    <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: left" hand-grab="hand: left" hand-ghost wrist-menu></a-entity>
-    <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: right" hand-grab="hand: right" hand-ghost></a-entity>
-    <a-entity laser-controls="hand: right; model: false" hand-grab="hand: right; controller: true" raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
-    <a-entity laser-controls="hand: left; model: false" hand-grab="hand: left; controller: true" raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+    <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: left" hand-grab="hand: left" grab-debug hand-ghost wrist-menu></a-entity>
+    <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: right" hand-grab="hand: right" grab-debug hand-ghost></a-entity>
+    <a-entity laser-controls="hand: right; model: false" hand-grab="hand: right; controller: true" ctrl-ray grab-debug raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+    <a-entity laser-controls="hand: left; model: false" hand-grab="hand: left; controller: true" ctrl-ray grab-debug raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
   </a-entity>
   <a-entity id="stage" anchored="persistent: true" position="0 0 -1.15"></a-entity>
 </a-scene>
