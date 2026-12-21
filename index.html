@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Skeleton lecture: instructor mode</title>
-<meta name="claude:search" content="A WebXR mixed-reality lecture viewer for teaching the Chapter 7 skeletal system on a Meta Quest 3. An instructor steps through sections (bone tissue, skull, spine and thorax, upper limb, lower limb), each with a 2D diagram panel beside an interactive 3D bone model with explode views, color coding, landmark pins and name tags. Parts light up and name themselves when pointed at.">
+<meta name="claude:search" content="A WebXR mixed-reality lecture viewer for teaching the Chapter 7 skeletal system and joints on a Meta Quest 3. An instructor steps through sections (bone tissue, skull, spine and thorax, upper limb, lower limb, joints), each with an OpenStax textbook figure beside an interactive 3D bone model with explode views, color coding, landmark pins, name tags and animated joint movements.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -51,7 +51,7 @@ dialog#credits a{color:var(--acc)}
    ===================================================================== */
 const SECTIONS = [
   { id:'bone', short:'7.1 Bone' }, { id:'skull', short:'7.4 Skull' }, { id:'spine', short:'7.6 Spine' },
-  { id:'upper', short:'7.8 Arm' }, { id:'lower', short:'7.10 Leg' }
+  { id:'upper', short:'7.8 Arm' }, { id:'lower', short:'7.10 Leg' }, { id:'joints', short:'7.12 Joints' }
 ];
 const MODULES = [
   { id:'shapes', sec:'bone', vshort:'Bone shapes', short:'Shapes', title:'Classifying bones by shape',
@@ -102,16 +102,32 @@ const MODULES = [
     fig:'OpenStax A&P, Ch. 7 foot figure (check edition)', diagram:{url:null}, model:{url:null},
     structures:['Talus and calcaneus','Navicular and cuboid','Medial, intermediate and lateral cuneiforms','Metatarsals 1–5','Proximal, middle and distal phalanges'],
     points:['7 tarsals, compared with 8 carpals in the wrist.','The talus carries weight from the tibia; the calcaneus is the heel.','Seen from above, toe 1 (the big toe) is on the medial side.'] },
+  { id:'jclass', sec:'joints', vshort:'Joint classes', short:'Classes', title:'Structural classes of joints',
+    fig:'', diagram:{url:null}, model:{url:null},
+    structures:['Fibrous: dense connective tissue (sutures, distal tibiofibular joint)','Cartilaginous: hyaline or fibrocartilage (intervertebral discs, pubic symphysis)','Synovial: articular capsule, synovial membrane, synovial fluid, articular (hyaline) cartilage, ligaments'],
+    points:['Fibrous joints are immovable or slightly movable.','Cartilaginous joints allow limited movement.','Only synovial joints have a joint cavity, so they move freely.'] },
+  { id:'jtypes', sec:'joints', vshort:'Synovial types', short:'Types', title:'Six types of synovial joints',
+    fig:'', diagram:{url:null}, model:{url:null},
+    structures:['Ball-and-socket: shoulder, hip','Condyloid (ellipsoid): metacarpophalangeal joints','Plane (gliding): carpals, tarsals, sacroiliac joint','Hinge: elbow, interphalangeal joints','Pivot: atlas on dens of axis (C1–C2), proximal radioulnar joint','Saddle: trapezium and 1st metacarpal'],
+    points:['Count the axes: hinge and pivot 1; condyloid and saddle 2; ball-and-socket 3.','The C1–C2 view (7.6 Spine) shows a real pivot joint.'] },
+  { id:'armmove', sec:'joints', vshort:'Arm movements', short:'Arm moves', title:'Movements at the shoulder, elbow and forearm',
+    fig:'', diagram:{url:null}, model:{url:null},
+    structures:['Flexion, extension, hyperextension','Abduction, adduction','Rotation (medial and lateral)','Circumduction','Pronation and supination','Elevation and depression','Protraction and retraction'],
+    points:['Every movement is described from anatomical position.','Pronation: the radius crosses the ulna.','Elevation, depression, protraction and retraction move the scapula.'] },
+  { id:'legmove', sec:'joints', vshort:'Leg movements', short:'Leg moves', title:'Movements at the hip, knee and ankle',
+    fig:'', diagram:{url:null}, model:{url:null},
+    structures:['Flexion, extension, hyperextension','Abduction, adduction','Rotation','Circumduction','Dorsiflexion and plantar flexion','Inversion and eversion'],
+    points:['The hip is a ball-and-socket joint; the knee works mostly as a hinge.','Inversion and eversion happen below the ankle, between the tarsals.'] },
 ];
 
 /* Credits: add an entry for every model, image or library the app uses. */
 const CREDITS = [
   { what:'Female and male pelvis models (Module 5)', who:'Human Reference Atlas, HuBMAP. Created by Kristen Browne and Heidi Schlehlein; from Visible Human Project data, U.S. National Library of Medicine', license:'CC BY 4.0', link:'https://purl.humanatlas.io/ref-organ/pelvis-female', note:'Recolored, recentered and split for interaction. The coccyx in the spine model is taken from the male pelvis and fitted to the sacrum. Male model: https://purl.humanatlas.io/ref-organ/pelvis-male' },
   { what:'Skull, vertebral column, ribs and sternum, right arm, wrist and hand, and right hip bone, leg and foot bone models', who:'BodyParts3D, © The Database Center for Life Science', license:'CC BY-SA 2.1 Japan', link:'https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html', note:'Converted from STL to GLB, simplified, and the radius and ulna trimmed to their distal ends. These modified models are shared under the same license.' },
-  { what:'Osteon, growth plate and long bone cutaway models (section 7.1)', who:'Simplified models built for this app', license:'Original work', link:null, note:'' },
+  { what:'Osteon, growth plate, long bone cutaway and joint models (sections 7.1 and 7.12)', who:'Simplified models built for this app', license:'Original work', link:null, note:'' },
   { what:'Textbook figures in the diagram panel (Figures 6.6–8.19, as captioned)', who:'OpenStax, Anatomy and Physiology 2e (Betts et al.), Rice University', license:'CC BY 4.0', link:'https://openstax.org/books/anatomy-and-physiology-2e/pages/1-introduction', note:'Access for free at openstax.org. Images resized; otherwise unchanged.' },
   { what:'A-Frame WebXR framework', who:'A-Frame authors (Supermedium and contributors)', license:'MIT License', link:'https://aframe.io', note:'Includes three.js (MIT License).' },
-  { what:'Landmark positions and pubic arch traces', who:'Measured for this app from the pelvis (CC BY 4.0) and BodyParts3D (CC BY-SA 2.1 Japan) models', license:'Same licenses as the models they come from', link:null, note:'Jugular foramen positions are estimated.' }
+  { what:'Landmark positions, joint pivot points and pubic arch traces', who:'Measured for this app from the pelvis (CC BY 4.0) and BodyParts3D (CC BY-SA 2.1 Japan) models', license:'Same licenses as the models they come from', link:null, note:'Jugular foramen positions are estimated.' }
 ];
 
 /* ---------------- shared state (kept serializable for later sync) ---------------- */
@@ -410,6 +426,145 @@ tools.longbone=[
   {k:'tags',label:'Name tags',toggle:true,fn:(g,on)=>{ g.tagEls.forEach(t=>t.object3D.visible=on); }}
 ];
 
+/* =====================================================================
+   7.12 JOINTS
+   ===================================================================== */
+const JCART='#9fc6e2', JFLUID='#f3dd7a', JMEM='#d98b8b', JCAP='#e8d7b8', JLIG='#f2efe6';
+function jtag(parent,txt,pos,list){ const t=tag(parent,txt,pos); t.setAttribute('billboard',''); t.object3D.visible=false; list.push(t); return t; }
+function jtitle(parent,txt,sub,pos){ return panel(parent,.24,.06,pos,(c,W,H)=>{ rr(c,2,2,W-4,H-4,14); c.fillStyle='#1d1a17e6'; c.fill(); c.textAlign='center'; c.textBaseline='middle'; c.fillStyle='#fff'; fitText(c,txt,W-20,Math.round(H*.36),800); c.fillText(txt,W/2,H*.36); c.fillStyle='#f2c94c'; fitText(c,sub,W-20,Math.round(H*.24),600); c.fillText(sub,W/2,H*.74); },500); }
+
+/* --- Structural classes: fibrous, cartilaginous, synovial --- */
+builders.jclass=g=>{
+  g.tags=[]; const r=ent(g,{position:'0 .02 0'});
+  // fibrous: a suture between two flat skull plates
+  const f=ent(r,{position:'-.3 0 0'});
+  part(f,{primitive:'box',width:.1,height:.035,depth:.11},{color:BONE},'-.056 0 0','Flat skull bone','Two flat bones meet at a suture.');
+  part(f,{primitive:'box',width:.1,height:.035,depth:.11},{color:BONE2},'.056 0 0','Flat skull bone','Two flat bones meet at a suture.');
+  for(let i=0;i<6;i++) part(f,{primitive:'box',width:.014,height:.036,depth:.016},{color:'#d9a38c'},`${(i%2?.004:-.004)} 0 ${-.046+i*.0184}`,'Dense fibrous connective tissue','Fibrous joint: bones held by dense connective tissue with no cavity. Sutures are immovable (synarthroses).',{rotation:`0 ${i%2?35:-35} 0`});
+  jtitle(f,'Fibrous joint','Skull suture · immovable','0 .15 0'); jtag(f,'Dense connective tissue','0 .07 .05',g.tags);
+  // cartilaginous: two vertebral bodies and a disc
+  const c=ent(r,{position:'0 0 0'});
+  part(c,{primitive:'cylinder',radius:.045,height:.045,segmentsRadial:36},{color:BONE},'0 .046 0','Vertebral body','Bone above the disc.');
+  part(c,{primitive:'cylinder',radius:.045,height:.045,segmentsRadial:36},{color:BONE2},'0 -.046 0','Vertebral body','Bone below the disc.');
+  part(c,{primitive:'cylinder',radius:.046,height:.026,segmentsRadial:36,thetaStart:45,thetaLength:270},{color:'#b8d6ea',side:'double'},'0 0 0','Intervertebral disc (fibrocartilage)','Cartilaginous joint: bones joined by cartilage with no cavity. Slightly movable (amphiarthrosis). Other example: pubic symphysis.');
+  part(c,{primitive:'sphere',radius:.022,segmentsWidth:20,segmentsHeight:12},{color:'#e9e1f2'},'0 0 0','Nucleus pulposus','Gel center of the disc that absorbs shock.',{scale:'1 .5 1'});
+  jtitle(c,'Cartilaginous joint','Intervertebral disc · slightly movable','0 .15 0'); jtag(c,'Fibrocartilage disc','.1 0 0',g.tags);
+  // synovial: cutaway knee-style joint
+  const s=ent(r,{position:'.3 0 0'}); g.syn=s;
+  const up=ent(s,{position:'0 .012 0'}); g.synUp=up;
+  part(up,{primitive:'cylinder',radius:.028,height:.08,segmentsRadial:28},{color:BONE},'0 .055 0','Bone','One of the two bones that meet at the joint.');
+  part(up,{primitive:'sphere',radius:.032,segmentsWidth:28,segmentsHeight:16,thetaStart:90,thetaLength:90},{color:BONE},'0 .022 0','Bone end (epiphysis)','Rounded end of the bone.');
+  part(up,{primitive:'sphere',radius:.0335,segmentsWidth:28,segmentsHeight:16,thetaStart:115,thetaLength:65},{color:JCART,side:'double'},'0 .022 0','Articular cartilage','Hyaline cartilage on the bone ends: smooth, low-friction surfaces.');
+  part(s,{primitive:'cylinder',radius:.036,height:.07,segmentsRadial:28},{color:BONE2},'0 -.055 0','Bone','The other bone of the joint.');
+  part(s,{primitive:'cylinder',radius:.036,height:.005,segmentsRadial:28},{color:JCART},'0 -.0175 0','Articular cartilage','Hyaline cartilage covering the joint surface.');
+  part(s,{primitive:'cylinder',radius:.037,height:.034,segmentsRadial:28,thetaStart:45,thetaLength:270},{color:JFLUID,opacity:.45,transparent:true,side:'double'},'0 -.002 0','Joint (synovial) cavity with synovial fluid','Space between the bones, filled with slippery synovial fluid that lubricates and nourishes the cartilage.');
+  part(s,{primitive:'cylinder',radius:.040,height:.05,openEnded:true,segmentsRadial:28,thetaStart:45,thetaLength:270},{color:JMEM,side:'double'},'0 0 0','Synovial membrane','Inner lining of the capsule; it makes the synovial fluid.');
+  part(s,{primitive:'cylinder',radius:.044,height:.06,openEnded:true,segmentsRadial:28,thetaStart:45,thetaLength:270},{color:JCAP,opacity:.8,transparent:true,side:'double'},'0 0 0','Articular (joint) capsule','Fibrous capsule of dense connective tissue that encloses the joint.');
+  part(s,{primitive:'box',width:.008,height:.08,depth:.012},{color:JLIG},'-.05 0 0','Ligament','Dense regular connective tissue joining bone to bone; strengthens the joint.');
+  part(s,{primitive:'box',width:.008,height:.08,depth:.012},{color:JLIG},'.05 0 0','Ligament','Dense regular connective tissue joining bone to bone; strengthens the joint.');
+  jtitle(s,'Synovial joint','Knee, shoulder, elbow · freely movable','0 .15 0');
+  [['Articular cartilage','.11 .03 0'],['Synovial fluid','.11 0 0'],['Synovial membrane','.11 -.03 0'],['Articular capsule','-.11 .02 0'],['Ligament','-.11 -.025 0']].forEach(([t,p])=>jtag(s,t,p,g.tags));
+  g.onTick=(dt,now)=>{ if(anim.jt) up.object3D.rotation.z=Math.sin(now/600)*.35; };
+};
+function jReset(g){ anim.jt=false; if(g.synUp) g.synUp.object3D.rotation.z=0; (g.tags||[]).forEach(t=>t.object3D.visible=false); (g.parts6||[]).forEach(p=>p.reset&&p.reset()); }
+tools.jclass=[
+  {k:'tags',label:'Name tags',toggle:true,fn:(g,on)=>g.tags.forEach(t=>t.object3D.visible=on)},
+  {k:'move',label:'Move synovial joint',toggle:true,fn:(g,on)=>{ anim.jt=on; if(!on) g.synUp.object3D.rotation.z=0; note(on?'Only the synovial joint has a cavity, so only it moves freely.':'Stopped.'); }}
+];
+
+/* --- Six synovial joint types --- */
+function saddleMesh(w,k,col){
+  const N=18, pos=[], idx=[];
+  for(let i=0;i<=N;i++) for(let j=0;j<=N;j++){ const x=-w+2*w*i/N, z=-w+2*w*j/N; pos.push(x,k*(x*x-z*z)/w,z); }
+  for(let i=0;i<N;i++) for(let j=0;j<N;j++){ const a=i*(N+1)+j, b=a+N+1; idx.push(a,b,a+1,b,b+1,a+1); }
+  const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.setIndex(idx); geo.computeVertexNormals();
+  return new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:col,roughness:.8,side:THREE.DoubleSide}));
+}
+function meshPart(parent,mesh,pos,label,info){ const e=ent(parent,{position:pos},'clickable part'); e.setObject3D('mesh',mesh); e.dataset.click=''; e.dataset.label=label; e.dataset.info=info; wirePart(e); return e; }
+builders.jtypes=g=>{
+  g.tags=[]; g.parts6=[]; const r=ent(g,{position:'0 .0 0'});
+  const slot=(i)=>`${(i%3-1)*.26} ${i<3?.12:-.08} 0`;
+  const mk=(i,title,sub,info,build,move)=>{ const s=ent(r,{position:slot(i)}); const mv=ent(s,{}); build(s,mv,info); jtitle(s,title,sub,'0 .095 0'); g.parts6.push({mv,move,reset:()=>{ mv.object3D.rotation.set(0,0,0); mv.object3D.position.set(0,0,0); }}); };
+  const rod=(mv,y,info,label)=>part(mv,{primitive:'cylinder',radius:.008,height:.07},{color:BONE},`0 ${y} 0`,label||'Moving bone',info);
+  mk(0,'Ball-and-socket','Multiaxial · shoulder, hip','Ball-and-socket joint: a ball fits a cup, so the bone moves on all three axes (flexion, abduction, rotation, circumduction). Examples: shoulder, hip.',(s,mv,info)=>{
+    part(s,{primitive:'sphere',radius:.034,segmentsWidth:28,segmentsHeight:16,thetaStart:100,thetaLength:80},{color:BONE2,side:'double'},'0 0 0','Socket (cup)',info);
+    part(mv,{primitive:'sphere',radius:.027,segmentsWidth:24,segmentsHeight:16},{color:JCART},'0 0 0','Ball (head)',info); rod(mv,.05,info);
+  },(o,t)=>{ o.rotation.set(Math.sin(t)*.5,t*.6%(Math.PI*2),Math.cos(t)*.5); });
+  mk(1,'Condyloid (ellipsoid)','Biaxial · knuckles (MCP joints)','Condyloid joint: an oval surface in an oval cup. Moves on two axes (flexion/extension and abduction/adduction) but cannot rotate. Example: metacarpophalangeal (knuckle) joints.',(s,mv,info)=>{
+    part(s,{primitive:'sphere',radius:.034,segmentsWidth:28,segmentsHeight:16,thetaStart:100,thetaLength:80},{color:BONE2,side:'double'},'0 0 0','Oval socket',info,{scale:'1.45 .7 1'});
+    part(mv,{primitive:'sphere',radius:.027,segmentsWidth:24,segmentsHeight:16},{color:JCART},'0 0 0','Oval condyle',info,{scale:'1.45 .7 1'}); rod(mv,.045,info);
+  },(o,t)=>{ o.rotation.set(Math.sin(t)*.45,0,Math.sin(t*.5)*.3); });
+  mk(2,'Saddle','Biaxial · base of thumb','Saddle joint: two saddle-shaped surfaces, each concave one way and convex the other. Moves on two axes, which lets the thumb oppose. Example: trapezium and 1st metacarpal.',(s,mv,info)=>{
+    meshPart(s,saddleMesh(.035,.5,BONE2),'0 -.006 0','Saddle surface (trapezium)',info);
+    const top=saddleMesh(.03,-.5,JCART); top.rotation.y=Math.PI/2; meshPart(mv,top,'0 .006 0','Saddle surface (1st metacarpal)',info); rod(mv,.045,info);
+  },(o,t)=>{ o.rotation.set(Math.sin(t)*.35,0,Math.sin(t*.7)*.35); });
+  mk(3,'Plane (gliding)','Sliding · carpals, tarsals, sacroiliac','Plane joint: flat surfaces slide past each other a little. Examples: between carpals, between tarsals, sacroiliac joint.',(s,mv,info)=>{
+    part(s,{primitive:'box',width:.08,height:.02,depth:.06},{color:BONE2},'0 -.012 0','Flat surface',info);
+    part(mv,{primitive:'box',width:.06,height:.02,depth:.05},{color:JCART},'0 .01 0','Flat surface (slides)',info);
+  },(o,t)=>{ o.position.set(Math.sin(t)*.012,0,Math.cos(t*.8)*.008); });
+  mk(4,'Hinge','Uniaxial · elbow, finger joints','Hinge joint: a spool in a trough. Moves on one axis only: flexion and extension. Examples: elbow, knee (modified), interphalangeal joints.',(s,mv,info)=>{
+    part(s,{primitive:'cylinder',radius:.022,height:.07,openEnded:true,thetaStart:90,thetaLength:180,segmentsRadial:24},{color:BONE2,side:'double'},'0 -.004 0','Trough',info,{rotation:'0 0 90'});
+    part(mv,{primitive:'cylinder',radius:.017,height:.066,segmentsRadial:24},{color:JCART},'0 0 0','Spool (trochlea)',info,{rotation:'0 0 90'}); rod(mv,.045,info);
+  },(o,t)=>{ o.rotation.set(-(Math.sin(t)+1)*.6,0,0); });
+  mk(5,'Pivot','Uniaxial · C1–C2, radius on ulna','Pivot joint: a peg turns inside a ring. Rotation on one axis only. Examples: atlas turning on the dens of the axis ("no" movement), proximal radioulnar joint.',(s,mv,info)=>{
+    part(s,{primitive:'torus',radius:.026,radiusTubular:.009,segmentsTubular:32},{color:BONE2},'0 0 0','Ring (ligament and bone)',info,{rotation:'90 0 0'});
+    part(mv,{primitive:'cylinder',radius:.013,height:.08,segmentsRadial:20},{color:JCART},'0 .01 0','Peg (dens)',info);
+    part(mv,{primitive:'box',width:.05,height:.008,depth:.012},{color:BONE},'0 .045 0','Turning bone',info);
+  },(o,t)=>{ o.rotation.set(0,Math.sin(t)*.8,0); });
+  g.onTick=(dt,now)=>{ if(!anim.jt) return; const t=now/700; g.parts6.forEach(p=>p.move(p.mv.object3D,t)); };
+};
+tools.jtypes=[
+  {k:'move',label:'Animate all',toggle:true,fn:(g,on)=>{ anim.jt=on; if(!on) g.parts6.forEach(p=>p.reset()); note(on?'Each joint moves only the way its shape allows: count the axes.':'Stopped.'); }}
+];
+
+/* --- Movements on the real arm and leg --- */
+function realRig(g,e,o,meshes,R){
+  g.jt={}; g.ang={};
+  R.joints.forEach(J=>{ const pv=new THREE.Object3D(); pv.position.set(...J.p); o.add(pv); g.jt[J.n]=pv; g.ang[J.n]={x:0,y:0,z:0,a:0}; pv.userData.J=J; });
+  R.joints.forEach(J=>{ if(J.parent){ o.updateMatrixWorld(true); g.jt[J.parent].attach(g.jt[J.n]); } });
+  const named=new Set(R.joints.flatMap(J=>J.bones));
+  R.joints.forEach(J=>{ meshes.forEach(m=>{ const n=m.userData.node; if(J.bones.includes(n)||(J.bones.includes('*rest')&&!named.has(n))){ o.updateMatrixWorld(true); g.jt[J.n].attach(m); } }); });
+}
+function jApply(g,n){ const pv=g.jt[n], a=g.ang[n], J=pv.userData.J, D=Math.PI/180;
+  if(J.axis) pv.quaternion.setFromAxisAngle(new THREE.Vector3(...J.axis),a.a*D); else pv.rotation.set(a.x*D,a.y*D,a.z*D); }
+function jMove(g,targets,ms,msg){ if(!g.jt) return; const from={};
+  for(const n in targets) from[n]=Object.assign({},g.ang[n]);
+  tween(ms||900,p=>{ const k=ease(p); for(const n in targets){ for(const ax in targets[n]) g.ang[n][ax]=from[n][ax]+(targets[n][ax]-from[n][ax])*k; jApply(g,n); } });
+  if(msg) note(msg); }
+function jNeutral(g,ms){ if(!g.jt) return; const t={}; for(const n in g.jt) t[n]={x:0,y:0,z:0,a:0}; jMove(g,t,ms||700); }
+function jLoop(g,n,fx,dur,msg){ if(!g.jt) return; note(msg); tween(dur,p=>{ const v=fx(p*Math.PI*4); Object.assign(g.ang[n],v); jApply(g,n); },()=>jNeutral(g,500)); }
+builders.armmove=g=>realBuild(g,'armmove');
+builders.legmove=g=>realBuild(g,'legmove');
+const PS=()=>(REAL.armmove.rig.joints.find(j=>j.n==='forearm').pronSign||1);
+tools.armmove=[
+  {k:'flex',label:'Flexion',fn:g=>jMove(g,{shoulder:{x:-150,z:0,y:0}},1100,'Shoulder flexion: the arm swings forward and up, decreasing the angle in front.')},
+  {k:'ext',label:'Extension',fn:g=>jMove(g,{shoulder:{x:0,z:0,y:0}},900,'Extension: back to anatomical position.')},
+  {k:'hyp',label:'Hyperextension',fn:g=>jMove(g,{shoulder:{x:45,z:0,y:0}},900,'Hyperextension: extension past anatomical position (arm behind the body).')},
+  {k:'abd',label:'Abduction',fn:g=>jMove(g,{shoulder:{z:-150,x:0,y:0}},1100,'Abduction: the arm moves away from the midline of the body.')},
+  {k:'add',label:'Adduction',fn:g=>jMove(g,{shoulder:{z:0,x:0,y:0}},1000,'Adduction: the arm moves back toward the midline.')},
+  {k:'rot',label:'Rotation',fn:g=>{ jMove(g,{elbow:{x:-90},shoulder:{x:0,y:0,z:0}},700); setTimeout(()=>jMove(g,{shoulder:{y:60}},800,'Medial rotation: the humerus turns on its long axis toward the body (elbow bent so you can see it).'),750); setTimeout(()=>jMove(g,{shoulder:{y:-45}},1000,'Lateral rotation: the humerus turns away from the body.'),1700); }},
+  {k:'circ',label:'Circumduction',fn:g=>{ jMove(g,{elbow:{x:0},forearm:{a:0}},400); jLoop(g,'shoulder',t=>({x:-35+30*Math.cos(t),z:-30+25*Math.sin(t),y:0}),4200,'Circumduction: the hand traces a circle and the arm sweeps a cone, combining flexion, abduction, extension and adduction.'); }},
+  {k:'eflex',label:'Elbow flex / extend',toggle:true,fn:(g,on)=>jMove(g,{elbow:{x:on?-110:0}},900,on?'Elbow flexion: a hinge joint moving on one axis.':'Elbow extension.')},
+  {k:'pro',label:'Pronation',fn:g=>jMove(g,{forearm:{a:PS()*150}},1000,'Pronation: the radius crosses over the ulna and the palm turns to face backward.')},
+  {k:'sup',label:'Supination',fn:g=>jMove(g,{forearm:{a:0}},1000,'Supination: the radius and ulna are parallel again and the palm faces forward (anatomical position).')},
+  {k:'elev',label:'Elevation / depression',toggle:true,fn:(g,on)=>jMove(g,{girdle:{z:on?-14:5}},800,on?'Elevation: the scapula and clavicle move up (shrugging).':'Depression: the shoulder girdle moves down.')},
+  {k:'prot',label:'Protraction / retraction',toggle:true,fn:(g,on)=>jMove(g,{girdle:{y:on?16:-12}},800,on?'Protraction: the scapula slides forward around the chest.':'Retraction: the scapula pulls back toward the spine.')}
+];
+tools.legmove=[
+  {k:'flex',label:'Flexion',fn:g=>jMove(g,{hip:{x:-95,y:0,z:0},knee:{x:0}},1100,'Hip flexion: the thigh moves forward and up.')},
+  {k:'ext',label:'Extension',fn:g=>jMove(g,{hip:{x:0,y:0,z:0}},900,'Extension: back to anatomical position.')},
+  {k:'hyp',label:'Hyperextension',fn:g=>jMove(g,{hip:{x:20,y:0,z:0}},900,'Hip hyperextension: the thigh moves behind the body.')},
+  {k:'abd',label:'Abduction',fn:g=>jMove(g,{hip:{z:-40,x:0,y:0}},1000,'Abduction: the leg moves away from the midline.')},
+  {k:'add',label:'Adduction',fn:g=>jMove(g,{hip:{z:12,x:0,y:0}},1000,'Adduction: the leg moves toward (and here slightly past) the midline.')},
+  {k:'rot',label:'Rotation',fn:g=>{ jMove(g,{knee:{x:90},hip:{x:0,y:0,z:0}},700); setTimeout(()=>jMove(g,{hip:{y:35}},800,'Medial rotation of the hip: the femur turns on its long axis (knee bent so you can see it; the foot swings out).'),750); setTimeout(()=>jMove(g,{hip:{y:-40}},1000,'Lateral rotation of the hip.'),1700); }},
+  {k:'circ',label:'Circumduction',fn:g=>{ jMove(g,{knee:{x:0}},400); jLoop(g,'hip',t=>({x:-25+20*Math.cos(t),z:-15+15*Math.sin(t),y:0}),4200,'Circumduction: the foot traces a circle as the leg sweeps a cone.'); }},
+  {k:'kflex',label:'Knee flex / extend',toggle:true,fn:(g,on)=>jMove(g,{knee:{x:on?120:0}},900,on?'Knee flexion: the leg bends back at a (modified) hinge joint.':'Knee extension.')},
+  {k:'df',label:'Dorsiflexion',fn:g=>jMove(g,{ankle:{x:-20}},800,'Dorsiflexion: the top of the foot lifts toward the shin.')},
+  {k:'pf',label:'Plantar flexion',fn:g=>jMove(g,{ankle:{x:40}},800,'Plantar flexion: the toes point down, like standing on tiptoe.')},
+  {k:'inv',label:'Inversion',fn:g=>jMove(g,{subtalar:{a:25}},800,'Inversion: the sole turns inward to face the other foot.')},
+  {k:'evr',label:'Eversion',fn:g=>jMove(g,{subtalar:{a:-15}},800,'Eversion: the sole turns outward, away from the midline.')}
+];
+
 /* ---- 7.1 Bone shapes: real bones, resized to sit side by side ---- */
 builders.shapes=g=>realBuild(g,'shapes');
 function shapesScramble(g,on){
@@ -511,6 +666,7 @@ function realBuild(g,key){
       const pv=new THREE.Object3D(); pv.position.set(...D.pivot); o.add(pv); o.updateMatrixWorld(true); pv.attach(at); g.pivot=pv; g.pivotBase=pv.position.clone();
       e.groups.atlas.dir.set(0,0,0); e.groups.axis.dir.set(0,0,0);
     }
+    if(D.rig) realRig(g,e,o,meshes,D.rig);
     // landmark pins
     (D.marks||[]).forEach((L,i)=>{
       const pos=toE(L.p);
@@ -579,12 +735,12 @@ function realReset(g){
   const e=g.e; if(!e||!e.ready) return;
   const id=e.key;
   state.tools={}; if(g.k){ g.k=0; realExplode(g,false); }
-  realColor(g,null); realPins(g,false); realTags(g,false); if(e.paths) realPaths(g,false);
+  realColor(g,null); realPins(g,false); realTags(g,false); if(e.paths) realPaths(g,false); if(g.jt){ for(const n in g.jt){ g.ang[n]={x:0,y:0,z:0,a:0}; jApply(g,n); } }
   e.object3D.rotation.set(id==='c1c2'?.6:id==='vert'?1.0:id==='foot'?.45:0,0,0);
   realHide(g,null);
   if(id==='shapes'&&g.e){ const e=g.e; for(const n in e.groups) e.groups[n].meshes.forEach(m=>m.userData.base&&m.position.copy(m.userData.base)); }
   if(g.pivot){ setAtlas(g,0); g.pivot.position.copy(g.pivotBase); g.lift=0; }
-  note({skull:'Real skull, anterior view. Point at a bone to name it; Explode separates all 22 skull bones and the hyoid.',c1c2:'Real atlas and axis. Drag the atlas sideways to turn it on the dens, or use the turn buttons.',carpals:'Real right wrist, palm toward you: the thumb side is on your left. Point at a bone to name it.',shapes:'Five real bones, resized to sit side by side (not to scale). Point at one to name it.',leg:'Right leg in anatomical position. Point at any bone to name it; Landmarks pins 23 features.',foot:'Right foot, tilted so you look down on its top. Point at a bone to name it.',arm:'Right arm in anatomical position, palm toward you. Point at any bone to name it; Landmarks pins 23 features.',spine:'Vertebral column and thoracic cage, front view. Point at any bone to name it.',vert:'C5, T6 and L3 seen from above and behind. Landmarks pins each part.'}[id]);
+  note({skull:'Real skull, anterior view. Point at a bone to name it; Explode separates all 22 skull bones and the hyoid.',c1c2:'Real atlas and axis. Drag the atlas sideways to turn it on the dens, or use the turn buttons.',carpals:'Real right wrist, palm toward you: the thumb side is on your left. Point at a bone to name it.',armmove:'Right arm, jointed at the shoulder girdle, shoulder, elbow and forearm. Pick a movement.',legmove:'Right leg, jointed at the hip, knee and ankle. Pick a movement.',shapes:'Five real bones, resized to sit side by side (not to scale). Point at one to name it.',leg:'Right leg in anatomical position. Point at any bone to name it; Landmarks pins 23 features.',foot:'Right foot, tilted so you look down on its top. Point at a bone to name it.',arm:'Right arm in anatomical position, palm toward you. Point at any bone to name it; Landmarks pins 23 features.',spine:'Vertebral column and thoracic cage, front view. Point at any bone to name it.',vert:'C5, T6 and L3 seen from above and behind. Landmarks pins each part.'}[id]);
   syncToolButtons();
 }
 function setAtlas(g,a){
@@ -920,6 +1076,8 @@ let noteText='';
 function note(t){ noteText=t; redraw(notePanel); }
 
 /* OpenStax Anatomy and Physiology 2e figures (CC BY 4.0), shown in the diagram panel. Click the panel or Next figure to step through. */
+REAL.armmove=Object.assign({},REAL.arm,{marks:[],explode:0,rig:{"joints":[{"n":"girdle","p":[-0.01144,1.33926,0.12728],"parent":null,"bones":["right_clavicle","right_scapula"]},{"n":"shoulder","p":[-0.15891,1.32511,0.07063],"parent":"girdle","bones":["right_humerus"]},{"n":"elbow","p":[-0.20938,1.0509,0.06595],"parent":"shoulder","bones":["right_ulna"]},{"n":"forearm","p":[-0.23198,1.0406,0.06738],"parent":"elbow","axis":[-0.02111,-0.98309,0.18192],"pronSign":-1,"bones":["*rest"]}]}});
+REAL.legmove=Object.assign({},REAL.leg,{marks:[],explode:0,rig:{"joints":[{"n":"hip","p":[-0.08161,0.81939,0.09316],"parent":null,"bones":["right_femur","right_patella"]},{"n":"knee","p":[-0.07442,0.45257,0.06374],"parent":"hip","bones":["right_tibia","right_fibula"]},{"n":"ankle","p":[-0.07749,0.05511,0.05359],"parent":"knee","bones":["right_talus"]},{"n":"subtalar","p":[-0.07374,0.05139,0.06698],"parent":"ankle","axis":[-0.08296,0.0,0.99655],"bones":["*rest"]}]}});
 const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec8d1f09920fb59c","figures/fig-6-6.jpg"]},"6.7":{"t":"Anatomy of a long bone","u":["/_blob/d0f3bffffb9a0a427d920d5f3df39901","figures/fig-6-7.jpg"]},"6.16":{"t":"Intramembranous ossification","u":["/_blob/e2395ec334ca5693a3a1d67a72112f90","figures/fig-6-16.jpg"]},"6.17":{"t":"Endochondral ossification","u":["/_blob/52d8b01e9351eafd23821e419a8b5d9f","figures/fig-6-17.jpg"]},"6.18":{"t":"Longitudinal bone growth","u":["/_blob/edf1a9c23f0c8bec788789d28bd84e55","figures/fig-6-18.jpg"]},"6.19":{"t":"Epiphyseal plate to epiphyseal line","u":["/_blob/17807d57a90aa385a20e1b50cf04837e","figures/fig-6-19.jpg"]},"7.4":{"t":"Anterior view of skull","u":["/_blob/bfb2d8967222112ae215c420ed25407c","figures/fig-7-4.jpg"]},"7.5":{"t":"Lateral view of skull","u":["/_blob/d997eeeac5362291b0d0972013cd3939","figures/fig-7-5.jpg"]},"7.8":{"t":"Base of skull","u":["/_blob/2de3a70f3a93a5d9dc5b209f0de43b14","figures/fig-7-8.jpg"]},"7.19":{"t":"Hyoid bone","u":["/_blob/33deb31ac5407d3b65bf3601260bf5d0","figures/fig-7-19.jpg"]},"7.20":{"t":"Vertebral column","u":["/_blob/b86785ef019dead70d5a5e244983ba2a","figures/fig-7-20.jpg"]},"7.23":{"t":"Parts of a typical vertebra","u":["/_blob/83db76ed423f3a43901bcd1821780a32","figures/fig-7-23.jpg"]},"7.25":{"t":"Cervical vertebrae","u":["/_blob/eb840f2ae5359b40b6646d04274ae0e3","figures/fig-7-25.jpg"]},"7.26":{"t":"Thoracic vertebrae","u":["/_blob/1e52e5266d9bf3e11fc08a2bcec4ce0b","figures/fig-7-26.jpg"]},"7.28":{"t":"Lumbar vertebrae","u":["/_blob/afe6f18b1ff33b52296afc96ff5e7520","figures/fig-7-28.jpg"]},"7.32":{"t":"Thoracic cage","u":["/_blob/0c77f925a2727da040d9da086f401170","figures/fig-7-32.jpg"]},"7.33":{"t":"Newborn skull","u":["/_blob/fd436b924b890cd4383c362ef89fb217","figures/fig-7-33.jpg"]},"8.3":{"t":"Pectoral girdle","u":["/_blob/8f6b6a1f89492ddf255d3a2381beffcd","figures/fig-8-3.jpg"]},"8.4":{"t":"Scapula","u":["/_blob/d0a63f0fb1551220fca1aa08bd2d80ea","figures/fig-8-4.jpg"]},"8.5":{"t":"Humerus and elbow joint","u":["/_blob/3e3a6d0db28d44558237c8c021d86d22","figures/fig-8-5.jpg"]},"8.6":{"t":"Ulna and radius","u":["/_blob/2c24de54d4ab24e73c34e586808c2c33","figures/fig-8-6.jpg"]},"8.7":{"t":"Bones of the wrist and hand","u":["/_blob/20bfed2b22c9999c9f9012c1f0885033","figures/fig-8-7.jpg"]},"8.12":{"t":"Pelvis","u":["/_blob/0f3c15134c38c44c44b04c5ca8cbc362","figures/fig-8-12.jpg"]},"8.13":{"t":"The hip bone","u":["/_blob/746e4ec1b26f1461e8065c972fd7188e","figures/fig-8-13.jpg"]},"8.15":{"t":"Male and female pelvis","u":["/_blob/3fb498f2c597b47f95e752b9bea51c18","figures/fig-8-15.jpg"]},"8.16":{"t":"Femur and patella","u":["/_blob/6a6e4d9785893157afa7bd8ff5f32971","figures/fig-8-16.jpg"]},"8.18":{"t":"Tibia and fibula","u":["/_blob/012ca4f4519d9b2fd902b226966d6d4b","figures/fig-8-18.jpg"]},"8.19":{"t":"Bones of the foot","u":["/_blob/108fd42281742c6c94a7512c2f7ef1e5","figures/fig-8-19.jpg"]}};
 const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"]};
 const figImgs={}, figIdx={};
@@ -938,6 +1096,7 @@ function zoomDiagram(on){
 function figList(){ return FIGS_BY[MODULES[state.module].id]||[]; }
 function curFig(){ const L=figList(); return L.length?L[(figIdx[MODULES[state.module].id]||0)%L.length]:null; }
 function loadFig(n){ if(figImgs[n]!==undefined) return; figImgs[n]=null; let k=0; const im=new Image(); im.onload=()=>{ figImgs[n]=im; if(curFig()===n) redraw(diagramPanel); }; im.onerror=()=>{ if(++k<FIG[n].u.length) im.src=FIG[n].u[k]; }; im.src=FIG[n].u[0]; }
+function debugState(){ return {MODULES,groups,state}; }
 function nextFig(){ const id=MODULES[state.module].id, L=figList(); if(L.length<2) return; figIdx[id]=((figIdx[id]||0)+1)%L.length; loadFig(curFig()); redraw(diagramPanel); }
 function syncFigButton(){ if(!figBtn) return; setVis(figBtn,figList().length>1); figList().forEach(loadFig); }
 function drawDiagram(c,W,H){ const k=W/900; c.save(); c.scale(k,k); drawDiagram0(c,W/k,H/k); c.restore(); }
@@ -973,7 +1132,7 @@ function setPhase(p){
 }
 function setModule(i,force){
   if(i===state.module&&!force) return;
-  clearPin(); anim.growth=anim.flow=anim.shake=false; state.tools={}; state.module=i;
+  clearPin(); anim.growth=anim.flow=anim.shake=anim.jt=false; state.tools={}; state.module=i;
   const m=MODULES[i];
   if(!groups[m.id]){ groups[m.id]=ent(holder,{}); builders[m.id](groups[m.id]); }
   MODULES.forEach((mm,j)=>{ if(groups[mm.id]) setVis(groups[mm.id], j===i && !glbEls[j]); if(glbEls[j]) setVis(glbEls[j], j===i); });
@@ -985,6 +1144,7 @@ function setModule(i,force){
   const g=groups[m.id];
   if(m.id==='osteon'){ toggleView(g,false); g.lam.forEach(l=>setVis(l,true)); }
   if(m.id==='longbone') lbReset(g);
+  if(m.id==='jclass'||m.id==='jtypes') jReset(g);
   if(g.e) realReset(g);
   if(m.id==='pelvis') pelvisReset(g);
   if(glbEls[i]) note('Your model. Point at a part to see its mesh name.');
@@ -1072,6 +1232,7 @@ AFRAME.registerComponent('app',{
       g.prolif.object3D.position.y=-(anim.t*.006%.0105); g.hyper.object3D.position.y=-(anim.t*.006%.012);
       g.dia.object3D.scale.y=1+k*.6; g.dia.object3D.position.y=g.dia.y0-(k*.6*.1)/2;
     }
+    if(g&&g.onTick) g.onTick(dt,now);
     if(anim.flow&&g&&g.e&&g.e.paths){ g.e.paths.forEach((m,i)=>{ m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
     if(anim.flow&&g&&g.flow){ const s=.6+.4*Math.sin(now/300); g.flow.forEach((f,i)=>{ const m=f.getObject3D('mesh'); if(m) m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
     if(anim.shake&&g&&g.pivot){ anim.t+=dt; setAtlas(g,40*Math.sin(anim.t*2.2)); }
