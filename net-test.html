@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bone1VR network test</title>
+<style>
+  :root { --ink:#1d1a17; --paper:#fbf7ef; --accent:#e2552d; --ok:#2e7d4f; --bad:#b3261e; --mid:#8a6d1f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:18px/1.45 system-ui, sans-serif; color:var(--ink); background:#f1ebe0; }
+  main { max-width:880px; margin:0 auto; padding:24px 18px 60px; }
+  h1 { font-size:28px; margin:0 0 4px; }
+  .sub { margin:0 0 20px; color:#5d5348; }
+  section { background:var(--paper); border-radius:14px; padding:18px 20px; margin:0 0 16px; box-shadow:0 1px 3px #0001; }
+  h2 { font-size:20px; margin:0 0 10px; }
+  label { display:inline-flex; flex-direction:column; gap:4px; font-weight:600; margin:0 14px 10px 0; }
+  input, select { font:inherit; padding:10px 12px; border:2px solid #d8cdbb; border-radius:10px; min-width:170px; background:#fff; }
+  button { font:inherit; font-weight:700; padding:12px 20px; border:0; border-radius:10px; background:var(--accent); color:#fff; cursor:pointer; margin:4px 8px 4px 0; }
+  button.alt { background:#e9dfcf; color:var(--ink); }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; font-size:16px; }
+  td, th { text-align:left; padding:7px 8px; border-bottom:1px solid #e6dccb; vertical-align:top; }
+  th { font-size:14px; color:#6d6253; font-weight:700; }
+  .ok { color:var(--ok); font-weight:700; } .bad { color:var(--bad); font-weight:700; } .wait { color:var(--mid); font-weight:700; }
+  .big { font-size:22px; font-weight:800; }
+  pre { white-space:pre-wrap; background:#fff; border:2px solid #e6dccb; border-radius:10px; padding:12px; font-size:14px; max-height:320px; overflow:auto; }
+  .hint { color:#5d5348; font-size:16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bone1VR network test</h1>
+  <p class="sub">Checks whether two devices on the school network can find each other and stay in sync. Run it on the teacher laptop and on one headset at the same time.</p>
+
+  <section>
+    <h2>1. Set up both devices</h2>
+    <label>This device<input id="name" autocomplete="off"></label>
+    <label>Room code (same on both)<input id="room" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    <p class="hint">Use the same 4-digit room code on both devices. Start the laptop first, then the headset.</p>
+  </section>
+
+  <section>
+    <h2>2. Can this device reach the connection services?</h2>
+    <p class="hint">Opens a quick connection to each public relay the app can use. Blocked ones are often filtered by the school network.</p>
+    <button id="relayBtn">Check relays</button>
+    <table id="relayTable"><thead><tr><th>Method</th><th>Relay</th><th>Result</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section>
+    <h2>3. Connect the two devices</h2>
+    <p class="hint">Tries three connection methods at once. Leave this running on both devices for about a minute.</p>
+    <button id="joinBtn">Connect</button><button id="leaveBtn" class="alt" disabled>Stop</button>
+    <table id="peerTable"><thead><tr><th>Method</th><th>Status</th><th>Found other device</th><th>Ping</th><th>Link</th><th>Sync test</th></tr></thead><tbody></tbody></table>
+    <p id="summary" class="big"></p>
+  </section>
+
+  <section>
+    <h2>4. Send me the results</h2>
+    <button id="copyBtn" class="alt">Copy results</button>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script type="module">
+const APP = 'steinst2/bone1vr/net-test';
+const METHODS = [
+  { id:'nostr',   label:'Nostr',      file:'./net/trystero-nostr.js' },
+  { id:'mqtt',    label:'MQTT',       file:'./net/trystero-mqtt.js' },
+  { id:'torrent', label:'BitTorrent', file:'./net/trystero-torrent.js' },
+];
+const $ = id => document.getElementById(id);
+const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
+$('name').value = isQuest ? 'Headset' : 'Laptop';
+$('room').value = String(Math.floor(1000 + Math.random()*9000));
+const lines = [];
+function log(t){ lines.push(t); $('log').textContent = lines.join('\n'); }
+log(`Bone1VR network test · ${new Date().toLocaleString()}`);
+log(`Device: ${isQuest ? 'Quest headset' : 'computer'} · ${navigator.userAgent}`);
+
+const mods = {};
+async function loadMethod(m){ if(!mods[m.id]) mods[m.id] = await import(m.file); return mods[m.id]; }
+
+/* ---------- 2. relay reachability ---------- */
+function probe(url, proto){
+  return new Promise(res=>{
+    const t0 = performance.now(); let done = false, ws;
+    const end = r => { if(done) return; done = true; try{ ws && ws.close(); }catch{} res(r); };
+    try { ws = proto ? new WebSocket(url, proto) : new WebSocket(url); } catch(e){ return end({ok:false, why:'refused'}); }
+    ws.onopen = () => end({ok:true, ms:Math.round(performance.now()-t0)});
+    ws.onerror = () => end({ok:false, why:'blocked or down'});
+    setTimeout(() => end({ok:false, why:'timed out'}), 6000);
+  });
+}
+$('relayBtn').onclick = async () => {
+  $('relayBtn').disabled = true; const body = $('relayTable').tBodies[0]; body.innerHTML = '';
+  log('\n— Relay check —');
+  for (const m of METHODS){
+    let urls = [];
+    try { urls = (await loadMethod(m)).defaultRelayUrls || []; } catch(e){ log(`${m.label}: could not load (${e.message})`); continue; }
+    const results = await Promise.all(urls.map(u => probe(u, m.id==='mqtt' ? ['mqtt'] : undefined).then(r => ({u, r}))));
+    let okCount = 0;
+    results.forEach(({u, r}) => {
+      if (r.ok) okCount++;
+      const tr = body.insertRow(); tr.innerHTML = `<td>${m.label}</td><td>${u.replace('wss://','')}</td><td class="${r.ok?'ok':'bad'}">${r.ok ? 'reachable · '+r.ms+' ms' : r.why}</td>`;
+    });
+    log(`${m.label}: ${okCount} of ${urls.length} relays reachable` + (okCount < urls.length ? ` (blocked: ${results.filter(x=>!x.r.ok).map(x=>x.u.replace('wss://','')).join(', ')})` : ''));
+  }
+  $('relayBtn').disabled = false;
+};
+
+/* ---------- 3. peer connection ---------- */
+const rooms = {}; let started = 0;
+function row(m){
+  let tr = $('row-'+m.id);
+  if (!tr){ tr = $('peerTable').tBodies[0].insertRow(); tr.id = 'row-'+m.id; tr.innerHTML = `<td>${m.label}</td><td class="wait">starting</td><td>—</td><td>—</td><td>—</td><td>—</td>`; }
+  return tr.cells;
+}
+function setCell(m, i, text, cls){ const c = row(m)[i]; c.textContent = text; c.className = cls || ''; }
+async function linkType(pc){
+  try {
+    const stats = await pc.getStats(); let pair, local;
+    stats.forEach(s => { if (s.type==='transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+    if (!pair) stats.forEach(s => { if (s.type==='candidate-pair' && s.nominated && s.state==='succeeded') pair = s; });
+    if (pair) local = stats.get(pair.localCandidateId);
+    const t = local && local.candidateType;
+    return t==='host' ? 'direct on local network' : t==='srflx' || t==='prflx' ? 'direct through router' : t==='relay' ? 'via relay server' : 'unknown';
+  } catch { return 'unknown'; }
+}
+async function startMethod(m, code, name){
+  let mod;
+  try { mod = await loadMethod(m); } catch(e){ setCell(m,1,'could not load','bad'); log(`${m.label}: could not load (${e.message})`); return; }
+  setCell(m,1,'looking for the other device…','wait');
+  const room = mod.joinRoom({ appId: APP+'/'+m.id, identity:'none' }, 'room-'+code);
+  rooms[m.id] = room;
+  room.onError && room.onError(err => log(`${m.label} error: ${err.code || err.message}`));
+  const hello = room.makeAction('hello');
+  const echo = room.makeAction('echo', { kind:'request' });
+  echo.onRequest(data => data);
+  hello.onMessage((data, ctx) => { setCell(m,2,data.name,'ok'); });
+  room.onPeerJoin(async ({peerId}) => {
+    const secs = ((performance.now()-started)/1000).toFixed(1);
+    setCell(m,1,`connected after ${secs} s`,'ok'); log(`${m.label}: connected after ${secs} s`);
+    hello.send({name}, { target: peerId }).catch(()=>{});
+    // ping 10 times
+    const pings = [];
+    for (let i=0;i<10;i++){ try { pings.push(await room.ping(peerId)); } catch{} await new Promise(r=>setTimeout(r,150)); }
+    const avg = pings.length ? Math.round(pings.reduce((a,b)=>a+b,0)/pings.length) : null;
+    setCell(m,3, avg===null ? 'failed' : avg+' ms', avg===null?'bad':(avg<150?'ok':'wait'));
+    const info = room.getPeers()[peerId];
+    const link = info && info.connection ? await linkType(info.connection) : (info && !info.direct ? 'routed through another device' : 'unknown');
+    setCell(m,4,link, link.startsWith('direct')?'ok':'wait');
+    // sync test: 30 round trips of a model-state sized message
+    let ok = 0; const t0 = performance.now();
+    const payload = { module:'skull', tools:{explode:true, pins:true}, pose:[0.1,1.2,-0.4,0,0.7,0,0.7], pad:'x'.repeat(700) };
+    for (let i=0;i<30;i++){ try { const r = await echo.request({...payload, i}, { target: peerId, timeout: 3000 }); if (r && r.i===i) ok++; } catch{} }
+    const ms = Math.round((performance.now()-t0)/30);
+    setCell(m,5,`${ok}/30 ok · ${ms} ms each`, ok===30?'ok':(ok>0?'wait':'bad'));
+    log(`${m.label}: ping ${avg===null?'failed':avg+' ms'} · link ${link} · sync ${ok}/30 ok, ${ms} ms each`);
+    summarize();
+  });
+  room.onPeerLeave(() => { setCell(m,1,'other device left','wait'); log(`${m.label}: other device left`); });
+}
+function summarize(){
+  const good = METHODS.filter(m => $('row-'+m.id) && $('row-'+m.id).cells[5].className==='ok').map(m=>m.label);
+  $('summary').textContent = good.length ? `Working: ${good.join(', ')}. Send me the results.` : '';
+  if (good.length) $('summary').className = 'big ok';
+}
+$('joinBtn').onclick = async () => {
+  const code = $('room').value.trim(), name = $('name').value.trim() || 'Device';
+  if (!/^\d{4}$/.test(code)) { alert('Enter a 4-digit room code.'); return; }
+  $('joinBtn').disabled = true; $('leaveBtn').disabled = false; started = performance.now();
+  log(`\n— Connect test · room ${code} · this device "${name}" —`);
+  METHODS.forEach(m => row(m));
+  await Promise.all(METHODS.map(m => startMethod(m, code, name)));
+  setTimeout(() => METHODS.forEach(m => { const c = row(m)[1]; if (c.className==='wait') { c.textContent='no other device found'; c.className='bad'; log(`${m.label}: no other device found within 90 s`); } }), 90000);
+};
+$('leaveBtn').onclick = async () => {
+  for (const id in rooms) { try { await rooms[id].leave(); } catch{} delete rooms[id]; }
+  $('joinBtn').disabled = false; $('leaveBtn').disabled = true; log('Stopped.');
+};
+$('copyBtn').onclick = async () => {
+  const text = lines.join('\n');
+  try { await navigator.clipboard.writeText(text); $('copyBtn').textContent = 'Copied'; }
+  catch { const r = document.createRange(); r.selectNodeContents($('log')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $('copyBtn').textContent = 'Selected: copy it now'; }
+  setTimeout(() => $('copyBtn').textContent = 'Copy results', 2500);
+};
+</script>
+</body>
+</html>
