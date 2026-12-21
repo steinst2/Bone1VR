@@ -903,11 +903,32 @@ AFRAME.registerComponent('hand-grab',{
       let o=I.object; const n=o.userData.node; while(o&&!o.el) o=o.parent; return (o&&o.el===g.e&&n&&g.e.groups[n])?n:null; }
     const HR=this.el.components['hand-ray']; const I=HR&&HR.lastI; const n=I&&I.object&&I.object.userData.node; return (n&&HR.hit===g.e&&g.e.groups[n])?n:null;
   },
+  pointedPanel(){
+    const C=[diagramPanel,tipPanel,notePanel].filter(el=>el&&el.object3D.visible); if(!C.length) return null;
+    let t=null;
+    if(this.data.controller){ const rc=this.el.components.raycaster, I=rc&&rc.intersections&&rc.intersections[0]; let o=I&&I.object; while(o&&!o.el) o=o.parent; t=o&&o.el; }
+    else { const HR=this.el.components['hand-ray']; t=HR&&HR.hit; }
+    for(let x=t;x;x=x.parentEl) if(C.includes(x)) return x;
+    return null;
+  },
+  grabPanel(el){
+    if(el===diagramPanel){ if(!diagZoom){ diagZoom=true; diagramPanel.removeAttribute('grabbable'); diagramPanel.removeAttribute('obb-collider'); } }
+    else if(el.pop&&!el.pop.on){ const o=el.object3D; if(!el.pop.home) el.pop.home={p:o.position.clone(),r:o.rotation.y,s:o.scale.x}; el.pop.on=true; }
+    const o=el.object3D, cw=new THREE.Vector3(), cq=new THREE.Quaternion(); o.getWorldPosition(cw); o.getWorldQuaternion(cq);
+    const iq=this.pq.clone().invert();
+    GRAB.held[this.data.hand]={g:null,P:{carrier:o,panel:el},fly:1,relPos:cw.sub(this.pp).applyQuaternion(iq),relQ:iq.clone().multiply(cq),two:null};
+    note(el===diagramPanel?'Figure in hand: move it where you like. Close your other hand on it and pull apart to make it bigger. Tap it to put it back.':'Panel in hand: move it where you like; close your other hand on it and pull apart to make it bigger.');
+  },
   grab(){
+    if(!this.pose(this.pp,this.pq)) return;
+    { const other=GRAB.held[this.data.hand==='right'?'left':'right'];
+      if(other&&other.P.panel){ const box=new THREE.Box3().setFromObject(other.P.carrier).expandByScalar(.12);
+        if(box.containsPoint(this.pp)||this.pointedPanel()===other.P.panel){ GRAB.held[this.data.hand]={g:null,P:other.P,two:null,fly:1,relPos:new THREE.Vector3(),relQ:new THREE.Quaternion()}; return; } }
+      const pe=this.pointedPanel(); if(pe){ this.grabPanel(pe); return; } }
     const m=MODULES[state.module], g=groups[m.id]; if(!g||!g.e||!g.e.ready||!PULLABLE.has(g.e.key)) return;
     if(!this.pose(this.pp,this.pq)) return;
     const other=GRAB.held[this.data.hand==='right'?'left':'right'];
-    if(other){ const cw=new THREE.Vector3(); other.P.carrier.getWorldPosition(cw); const r=boneRadius(g,other.P.node)*other.P.carrier.scale.x*0.8+.15;
+    if(other&&!other.P.panel){ const cw=new THREE.Vector3(); other.P.carrier.getWorldPosition(cw); const r=boneRadius(g,other.P.node)*other.P.carrier.scale.x*0.8+.15;
       if(cw.distanceTo(this.pp)<r){ GRAB.held[this.data.hand]={g,P:other.P,two:null,fly:1,relPos:new THREE.Vector3(),relQ:new THREE.Quaternion()}; return; } }
     let node=null;
     for(const n in (g.pulled||{})){ const P=g.pulled[n], cw=new THREE.Vector3(); P.carrier.getWorldPosition(cw); if(cw.distanceTo(this.pp)<boneRadius(g,n)*P.carrier.scale.x*.9+.08){ node=n; break; } }
@@ -930,6 +951,7 @@ AFRAME.registerComponent('hand-grab',{
       if(this.otherPose(op,oq)){ const cw=new THREE.Vector3(), cq=new THREE.Quaternion(); H.P.carrier.getWorldPosition(cw); H.P.carrier.getWorldQuaternion(cq);
         other.relPos=cw.sub(op).applyQuaternion(oq.clone().invert()); other.relQ=oq.clone().invert().multiply(cq); other.fly=1; other.two=null; }
       return; }
+    if(H.P.panel) return;
     pullEnd(H.g,H.P);
   }
 });
@@ -1450,7 +1472,7 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
-const APP_BUILD=17;
+const APP_BUILD=18;
 // Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
 function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
@@ -1683,7 +1705,7 @@ function showKeypad(on){
   }
   if(padRoot){ setVis(padRoot,on); padRoot.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',on)); refreshRays(); }
 }
-function debugState(){ return {MODULES,groups,state,GRAB,sel:selStruct,frozen:!!(freezePanel&&freezePanel.object3D.visible)}; }
+function debugState(){ return {MODULES,groups,state,GRAB,diag:diagramPanel,sel:selStruct,frozen:!!(freezePanel&&freezePanel.object3D.visible)}; }
 function nextFig(){ const id=MODULES[state.module].id, L=figList(); if(L.length<2) return; figIdx[id]=((figIdx[id]||0)+1)%L.length; loadFig(curFig()); redraw(diagramPanel); netPush(); }
 function syncFigButton(){ if(!figBtn) return; setVis(figBtn,figList().length>1); figList().forEach(loadFig); }
 function drawDiagram(c,W,H){ const k=W/900; c.save(); c.scale(k,k); drawDiagram0(c,W/k,H/k); c.restore(); }
@@ -1899,7 +1921,7 @@ AFRAME.registerComponent('app',{
   <details>
     <summary>Using it on the Quest 3</summary>
     <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
-    <p><b>Hands:</b> point and pinch to press a button or select a bone. Point at a bone and make a fist to pull it into your hand; turn your hand to look at it; make a fist with your other hand next to it and pull apart to enlarge it; with nothing in your hands, make two fists and pull apart (or push together) to resize the whole model and its labels; open your hand to let go (near its orange outline it snaps back in).<br><b>Controllers:</b> trigger presses buttons; grip grabs bones; thumbstick moves a held bone closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
+    <p><b>Hands:</b> point and pinch to press a button or select a bone. Point at a bone and make a fist to pull it into your hand; turn your hand to look at it; make a fist with your other hand next to it and pull apart to enlarge it; with nothing in your hands, make two fists and pull apart (or push together) to resize the whole model and its labels; open your hand to let go (near its orange outline it snaps back in).<br><b>Figures and text boxes:</b> point at one and make a fist to pick it up and move it; close your other hand on it and pull apart to make it bigger. Tap the figure to put it back.<br><b>Controllers:</b> trigger presses buttons; grip grabs bones; thumbstick moves a held bone closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
     <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
     <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. On a Quest, the app opens its camera by itself: students just look at the QR code (click it to show it large on the projector) and they join. The first time, each headset asks to allow its cameras. Students can also press Scan to join, or Join class and type the 4-digit code. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
   </details>
