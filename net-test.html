@@ -42,7 +42,8 @@
   <section>
     <h2>2. Can this device reach the connection services?</h2>
     <p class="hint">Opens a quick connection to each public relay the app can use. Blocked ones are often filtered by the school network.</p>
-    <button id="relayBtn">Check relays</button>
+    <button id="relayBtn">Check relays</button><button id="udpBtn" class="alt">Check UDP and backups</button>
+    <p id="udpOut" class="big"></p>
     <table id="relayTable"><thead><tr><th>Method</th><th>Relay</th><th>Result</th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -106,6 +107,29 @@ $('relayBtn').onclick = async () => {
     log(`${m.label}: ${okCount} of ${urls.length} relays reachable` + (okCount < urls.length ? ` (blocked: ${results.filter(x=>!x.r.ok).map(x=>x.u.replace('wss://','')).join(', ')})` : ''));
   }
   $('relayBtn').disabled = false;
+};
+
+/* ---------- 2b. UDP (STUN) and fallback-service reachability ---------- */
+async function stunCheck(){
+  return new Promise(res=>{
+    let pc; try { pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'}]}); } catch(e){ return res({udp:false,host:false,why:'WebRTC unavailable'}); }
+    const types=new Set(); pc.createDataChannel('t');
+    pc.onicecandidate=e=>{ if(e.candidate){ const m=/ typ (\w+)/.exec(e.candidate.candidate); m&&types.add(m[1]); } };
+    pc.createOffer().then(o=>pc.setLocalDescription(o));
+    setTimeout(()=>{ pc.close(); res({udp:types.has('srflx'),host:types.has('host'),types:[...types]}); },6000);
+  });
+}
+async function reach(url){ const t0=performance.now(); try { await fetch(url,{mode:'no-cors',cache:'no-store'}); return {ok:true,ms:Math.round(performance.now()-t0)}; } catch { return {ok:false}; } }
+$('udpBtn').onclick = async () => {
+  $('udpBtn').disabled=true; $('udpOut').textContent='Checking…'; $('udpOut').className='big wait';
+  const st=await stunCheck();
+  log('\n— UDP and backup check —');
+  log(`UDP to STUN: ${st.udp?'works':'blocked or no reply'} (candidate types: ${(st.types||[]).join(', ')||'none'})`);
+  const svcs=[['GitHub Pages','https://steinst2.github.io/'],['jsDelivr','https://cdn.jsdelivr.net/'],['Firebase','https://firebaseio.com/'],['Firebase (Google APIs)','https://firestore.googleapis.com/'],['Supabase','https://supabase.co/'],['Cloudflare TURN','https://rtc.live.cloudflare.com/']];
+  const out=[];
+  for(const [n,u] of svcs){ const r=await reach(u); out.push(`${n} ${r.ok?'✓':'✗'}`); log(`${n}: ${r.ok?'reachable · '+r.ms+' ms':'blocked or down'}`); }
+  $('udpOut').textContent=`UDP ${st.udp?'✓':'✗'} · `+out.join(' · '); $('udpOut').className='big '+(st.udp?'ok':'wait');
+  $('udpBtn').disabled=false;
 };
 
 /* ---------- 3. peer connection ---------- */
