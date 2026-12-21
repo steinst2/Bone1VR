@@ -1439,7 +1439,7 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
-const APP_BUILD=14;
+const APP_BUILD=15;
 // Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
 function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
@@ -1799,6 +1799,17 @@ AFRAME.registerComponent('app',{
       $('imgIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadImage(state.module,URL.createObjectURL(f)); e.target.value=''; };
       $('glbIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadGLB(state.module,URL.createObjectURL(f)); e.target.value=''; };
       setTimeout(refreshRays,100);
+      // Phone and laptop zoom: pinch with two fingers, or the mouse wheel (when no bone is being dragged).
+      (()=>{ const cam=$('cam'), cv=scene.canvas; let z=1, pinch=null;
+        const setZ=v=>{ z=Math.max(1,Math.min(5,v)); cam.setAttribute('camera','zoom',z); };
+        const gap=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+        cv.addEventListener('touchstart',ev=>{ if(ev.touches.length===2){ pinch={d:gap(ev.touches),z}; cam.setAttribute('look-controls','touchEnabled',false); } },{passive:true});
+        cv.addEventListener('touchmove',ev=>{ if(pinch&&ev.touches.length===2){ ev.preventDefault(); setZ(pinch.z*gap(ev.touches)/Math.max(pinch.d,1)); } },{passive:false});
+        const end=ev=>{ if(pinch&&ev.touches.length<2){ pinch=null; setTimeout(()=>cam.setAttribute('look-controls','touchEnabled',true),150); } };
+        cv.addEventListener('touchend',end); cv.addEventListener('touchcancel',end);
+        cv.addEventListener('wheel',ev=>{ if(scene.is('vr-mode')||cam.getAttribute('look-controls').enabled===false) return; ev.preventDefault(); setZ(z*(ev.deltaY<0?1.1:1/1.1)); },{passive:false});
+        cv.addEventListener('dblclick',()=>setZ(1));
+        scene.addEventListener('enter-vr',()=>setZ(1)); })();
       $('scanBtn').onclick=()=>startScan(false); $('scanStop').onclick=stopScan;
       if((isQuest||URLP.get('scan')==='1')&&!URLP.get('s')&&!(FB.auth&&FB.auth.refresh)) setTimeout(()=>startScan(true),800);
       checkUpdate(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checkUpdate(); });
