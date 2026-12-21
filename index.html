@@ -1320,11 +1320,33 @@ async function fbSignIn(email,pw){
   if(FBC.noAuth){ FB.auth={token:null}; return; }
   const r=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pw,returnSecureToken:true})});
   const j=await r.json(); if(!r.ok) throw new Error((j.error&&j.error.message)||'sign-in failed');
-  FB.auth={token:j.idToken,refresh:j.refreshToken,exp:Date.now()+(+j.expiresIn-120)*1000};
+  FB.auth={token:j.idToken,refresh:j.refreshToken,exp:Date.now()+(+j.expiresIn-120)*1000,email}; fbSave();
+}
+/* Google sign-in (SSO) for the teacher laptop only; the library loads on demand */
+function fbAuthDomain(){ if(FBC.authDomain) return FBC.authDomain; const h=new URL(FBC.db).hostname.split('.')[0].replace(/-default-rtdb$/,''); return `${h}.firebaseapp.com`; }
+async function fbGoogleAuth(){ if(!FB.gauth){ const A=await import('./net/fb-auth.js'); FB.A=A; FB.gauth=A.getAuth(A.initializeApp({apiKey:FBC.apiKey,authDomain:fbAuthDomain()})); } return FB.gauth; }
+async function fbGoogleSignIn(){ const auth=await fbGoogleAuth(); const u=(await FB.A.signInWithPopup(auth,new FB.A.GoogleAuthProvider())).user; FB.auth={google:true,user:u,email:u.email,refresh:'google'}; try{ localStorage.setItem('bone1vr-google','1'); }catch(e){} }
+async function fbGoogleRestore(){ let f=null; try{ f=localStorage.getItem('bone1vr-google'); }catch(e){} if(!f) return false; const auth=await fbGoogleAuth(); return new Promise(res=>{ const off=FB.A.onAuthStateChanged(auth,u=>{ off(); if(u){ FB.auth={google:true,user:u,email:u.email,refresh:'google'}; res(true); } else res(false); }); }); }
+function fbSave(){ try{ if(FB.auth&&FB.auth.refresh&&!FB.auth.google) localStorage.setItem('bone1vr-teacher',JSON.stringify({refresh:FB.auth.refresh,email:FB.auth.email||''})); }catch(e){} }
+async function fbRestore(){ try{ const j=JSON.parse(localStorage.getItem('bone1vr-teacher')||'null'); if(!j||!j.refresh) return false; FB.auth={token:null,refresh:j.refresh,exp:0,email:j.email}; await fbToken(); return !!(FB.auth&&FB.auth.token); }catch(e){ FB.auth=null; return false; } }
+function fbSignOut(){ if(FB.auth&&FB.auth.google&&FB.gauth) FB.A.signOut(FB.gauth); FB.auth=null; try{ localStorage.removeItem('bone1vr-teacher'); localStorage.removeItem('bone1vr-google'); }catch(e){} }
+async function fbSendLink(email){
+  const r=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestType:'EMAIL_SIGNIN',email,continueUrl:location.origin+location.pathname,canHandleCodeInApp:true})});
+  const j=await r.json(); if(!r.ok) throw new Error((j.error&&j.error.message)||'could not send link');
+  try{ localStorage.setItem('bone1vr-link-email',email); }catch(e){}
+}
+async function fbFinishLink(){
+  const code=URLP.get('oobCode'); if(!code||URLP.get('mode')!=='signIn') return false;
+  let email=''; try{ email=localStorage.getItem('bone1vr-link-email')||''; }catch(e){}
+  if(!email) email=prompt('Confirm your teacher email to finish signing in')||'';
+  const r=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithEmailLink?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,oobCode:code})});
+  const j=await r.json(); history.replaceState(null,'',location.pathname); if(!r.ok) throw new Error((j.error&&j.error.message)||'link sign-in failed');
+  FB.auth={token:j.idToken,refresh:j.refreshToken,exp:Date.now()+(+j.expiresIn-120)*1000,email}; fbSave(); return true;
 }
 async function fbToken(){
   if(!FB.auth||FBC.noAuth) return null;
-  if(Date.now()>FB.auth.exp){ const r=await fetch(`https://securetoken.googleapis.com/v1/token?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`grant_type=refresh_token&refresh_token=${encodeURIComponent(FB.auth.refresh)}`}); const j=await r.json(); if(r.ok) FB.auth={token:j.id_token,refresh:j.refresh_token,exp:Date.now()+(+j.expires_in-120)*1000}; }
+  if(FB.auth.google) return FB.auth.user.getIdToken();
+  if(Date.now()>FB.auth.exp){ const r=await fetch(`https://securetoken.googleapis.com/v1/token?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`grant_type=refresh_token&refresh_token=${encodeURIComponent(FB.auth.refresh)}`}); const j=await r.json(); if(r.ok){ FB.auth={token:j.id_token,refresh:j.refresh_token,exp:Date.now()+(+j.expires_in-120)*1000,email:FB.auth.email}; fbSave(); } else { fbSignOut(); throw new Error('sign-in expired'); } }
   return FB.auth.token;
 }
 async function fbWrite(path,method,data,auth){ const t=auth?await fbToken():null; const q=t?`?auth=${t}`:''; const r=await fetch(`${FB.base}/${path}.json${q}`,{method,body:JSON.stringify(data)}); if(!r.ok) throw new Error('write '+r.status); }
@@ -1498,8 +1520,13 @@ AFRAME.registerComponent('app',{
       $('credClose').onclick=()=>showCredits(false);
       $('credits').addEventListener('close',()=>showCredits(false,true));
       $('minBtn').onclick=()=>{ const u=$('ui'); u.classList.toggle('min'); $('minBtn').textContent=u.classList.contains('min')?'+':'–'; };
-      if(useFB()){ $('clsIn').hidden=true; if(!FBC.noAuth) $('fbSignRow').hidden=false; else FB.auth={token:null}; }
-      $('fbSign').onclick=async()=>{ try{ await fbSignIn($('fbEmail').value.trim(),$('fbPw').value); $('fbPw').value=''; $('fbSignRow').hidden=true; toast('Signed in'); }catch(e){ toast('Sign-in failed: '+e.message); } };
+      const fbShowWho=()=>{ const on=!!(FB.auth&&FB.auth.refresh); $('fbSignRow').hidden=on; $('fbWho').hidden=!on; $('fbWho').innerHTML=on?`Signed in as teacher${FB.auth.email?' ('+FB.auth.email+')':''} · <a href="#" id="fbOut">sign out</a>`:''; if(on) $('fbOut').onclick=e=>{ e.preventDefault(); fbSignOut(); fbShowWho(); }; };
+      if(useFB()){ $('clsIn').hidden=true;
+        if(FBC.noAuth) FB.auth={token:null};
+        else { $('fbSignRow').hidden=false; fbFinishLink().then(ok=>{ if(ok) toast('Signed in'); }).catch(e=>toast(e.message)).finally(()=>fbRestore().then(ok=>ok||fbGoogleRestore()).catch(()=>{}).finally(fbShowWho)); } }
+      $('fbGoogle').onclick=async()=>{ try{ await fbGoogleSignIn(); fbShowWho(); toast('Signed in'); }catch(e){ toast('Google sign-in failed: '+(e.code||e.message)); } };
+      $('fbLink').onclick=async()=>{ const em=$('fbEmail').value.trim(); if(!em){ toast('Type your teacher email first'); return; } try{ await fbSendLink(em); toast('Check your email and click the sign-in link on this laptop'); }catch(e){ toast('Could not send: '+e.message); } };
+      $('fbSign').onclick=async()=>{ try{ await fbSignIn($('fbEmail').value.trim(),$('fbPw').value); $('fbPw').value=''; fbShowWho(); toast('Signed in'); }catch(e){ toast('Sign-in failed: '+e.message); } };
       $('netStart').onclick=()=>startTeaching($('clsIn').value);
       $('netEnd').onclick=()=>endSession();
       $('netFreeze').onclick=()=>{ NET.freeze=!NET.freeze; $('netFreeze').classList.toggle('on',NET.freeze); $('netFreeze').textContent=NET.freeze?'Release students':'Eyes on me'; netPush(); };
@@ -1545,7 +1572,9 @@ AFRAME.registerComponent('app',{
   </div>
   <div id="classUI">
     <p class="lbl">Class session (teacher laptop)</p>
-    <div class="row" id="fbSignRow" hidden><input id="fbEmail" type="email" placeholder="Teacher email" autocomplete="username" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><input id="fbPw" type="password" placeholder="Password" autocomplete="current-password" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><button id="fbSign" type="button">Sign in</button></div>
+    <div class="row" id="fbSignRow" hidden><button id="fbGoogle" type="button">Sign in with Google</button>
+      <details style="width:100%"><summary class="small">Other ways to sign in</summary><div class="row"><input id="fbEmail" type="email" placeholder="Teacher email" autocomplete="username" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><button id="fbLink" type="button">Email me a sign-in link</button><input id="fbPw" type="password" placeholder="or password" autocomplete="current-password" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><button id="fbSign" type="button" class="alt">Sign in with password</button></div></details></div>
+    <p id="fbWho" class="small" hidden></p>
     <div class="row"><input id="clsIn" value="P1" maxlength="6" aria-label="Class code" style="width:5.5em;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc"><button id="netStart" type="button">Start class session</button></div>
     <div id="netBox" hidden>
       <p style="margin:.4em 0">Class <b id="netCls"></b> · session code <b id="netCode" style="font-size:1.6em;letter-spacing:.08em"></b><br><span id="netCount">0 headsets connected</span></p>
