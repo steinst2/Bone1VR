@@ -130,6 +130,7 @@ const CREDITS = [
   { what:'Textbook figures in the diagram panel (Figures 6.6–9.21, as captioned)', who:'OpenStax, Anatomy and Physiology 2e (Betts et al.), Rice University', license:'CC BY 4.0', link:'https://openstax.org/books/anatomy-and-physiology-2e/pages/1-introduction', note:'Access for free at openstax.org. Images resized; otherwise unchanged.' },
   { what:'Class sync (peer-to-peer)', who:'Trystero by Dan Motzenbecker', license:'MIT License', link:'https://github.com/dmotz/trystero', note:'' },
   { what:'Teacher sign-in (laptop only)', who:'Firebase JS SDK by Google', license:'Apache License 2.0', link:'https://github.com/firebase/firebase-js-sdk', note:'' },
+  { what:'QR code reader (scan to join)', who:'jsQR by Cosmo Wolfe', license:'Apache License 2.0', link:'https://github.com/cozmo/jsQR', note:'' },
   { what:'Join QR code', who:'qrcode-generator by Kazuhiko Arase', license:'MIT License', link:'https://github.com/kazuhikoarase/qrcode-generator', note:'' },
   { what:'A-Frame WebXR framework', who:'A-Frame authors (Supermedium and contributors)', license:'MIT License', link:'https://aframe.io', note:'Includes three.js (MIT License).' },
   { what:'Landmark positions, joint pivot points and pubic arch traces', who:'Measured for this app from the pelvis (CC BY 4.0) and BodyParts3D (CC BY-SA 2.1 Japan) models', license:'Same licenses as the models they come from', link:null, note:'Jugular foramen positions are estimated.' }
@@ -1438,6 +1439,51 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
+const APP_BUILD=14;
+// Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
+function checkUpdate(){
+  if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
+  fetch('version.json?t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{
+    if(!j||!(j.build>APP_BUILD)||NET.role) return;
+    try{ if(sessionStorage.getItem('bone1vr-upd')==String(j.build)) return; sessionStorage.setItem('bone1vr-upd',String(j.build)); }catch(e){}
+    const p=new URLSearchParams(location.search); p.set('v',j.build); location.replace(location.pathname+'?'+p+location.hash);
+  }).catch(()=>{});
+}
+// Scan to join: the headset camera looks for the teacher's join QR code and joins on its own.
+const SCAN={on:false,stream:null,timer:0,decode:null,cv:null};
+const isQuest=/OculusBrowser|Quest/i.test(navigator.userAgent);
+async function scanDecoder(){
+  try{ if('BarcodeDetector' in window&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code')){ const d=new BarcodeDetector({formats:['qr_code']}); return async src=>{ const r=await d.detect(src); return r[0]&&r[0].rawValue; }; } }catch(e){}
+  if(!window.jsQR) await new Promise((ok,no)=>{ const t=document.createElement('script'); t.src='net/jsqr.js'; t.onload=ok; t.onerror=no; document.head.appendChild(t); });
+  return async cv=>{ const c=cv.getContext('2d',{willReadFrequently:true}), d=c.getImageData(0,0,cv.width,cv.height), r=jsQR(d.data,d.width,d.height,{inversionAttempts:'attemptBoth'}); return r&&r.data; };
+}
+function scanParse(t){
+  t=String(t||'').trim(); if(/^[0-9]{4}$/.test(t)) return {s:t};
+  let u; try{ u=new URL(t,location.href); }catch(e){ return null; }
+  const s=u.searchParams.get('s'); if(!/^[0-9]{4}$/.test(s||'')) return null;
+  if(u.origin!==location.origin) return null;
+  return {s,c:u.searchParams.get('c'),h:u.searchParams.get('h')};
+}
+async function startScan(auto){
+  if(SCAN.on||NET.role) return;
+  const msg=t=>{ $('scanMsg').textContent=t; };
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){ if(!auto) toast('This browser cannot use the camera. Type the 4-digit code instead.'); return; }
+  SCAN.on=true; $('scanBox').hidden=false; $('scanBtn').hidden=true; msg('Starting the camera…');
+  try{ SCAN.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:960}},audio:false}); }
+  catch(e){ stopScan(); $('scanBtn').hidden=false; if(!auto) toast('The camera is blocked on this headset. Type the 4-digit code instead.'); return; }
+  if(!SCAN.on){ SCAN.stream.getTracks().forEach(t=>t.stop()); return; }
+  const v=$('scanVid'); v.srcObject=SCAN.stream; try{ await v.play(); }catch(e){}
+  try{ SCAN.decode=await scanDecoder(); }catch(e){ stopScan(); toast('Could not load the QR reader'); return; }
+  msg("Look at your teacher's QR code to join."); netStatus("Look at your teacher's QR code to join");
+  SCAN.cv=SCAN.cv||document.createElement('canvas');
+  const step=async()=>{ if(!SCAN.on) return;
+    try{ if(v.videoWidth){ const cv=SCAN.cv; if(cv.width!==v.videoWidth){ cv.width=v.videoWidth; cv.height=v.videoHeight; } cv.getContext('2d',{willReadFrequently:true}).drawImage(v,0,0);
+      const j=scanParse(await SCAN.decode(cv));
+      if(j){ stopScan(); $('scanBtn').hidden=true; toast(`Joining class session ${j.s}`); joinClass(j.c,j.s,j.h); return; } } }catch(e){}
+    SCAN.timer=setTimeout(step,250); };
+  step();
+}
+function stopScan(){ SCAN.on=false; clearTimeout(SCAN.timer); if(SCAN.stream){ SCAN.stream.getTracks().forEach(t=>t.stop()); SCAN.stream=null; } const v=$('scanVid'); if(v) v.srcObject=null; if($('scanBox')) $('scanBox').hidden=true; if($('scanBtn')) $('scanBtn').hidden=!!NET.role; if(netText==="Look at your teacher's QR code to join") netStatus(''); }
 const URLP=new URLSearchParams(location.search);
 function netMod(){
   const n=URLP.get('net');
@@ -1480,6 +1526,7 @@ function setupRoom(room){
   room.onPeerLeave(()=>{ if(NET.role==='student'){ const t=Object.values(room.getPeers()).some(p=>(p.roles||[]).includes('admin')); if(!t){ NET.teacherSeen=false; netStatus('Lost your teacher. Reconnecting…'); } } netCount(); });
 }
 async function startTeaching(cls){
+  stopScan();
   if(NET.room||NET.transport) await endSession();
   if(useFB()){ if(!FB.auth){ toast('Sign in as the teacher first'); return; } return fbStartTeaching(); }
   cls=(cls||'P1').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6)||'P1';
@@ -1499,7 +1546,7 @@ async function joinClass(cls,code,tid){
   netStatus('Looking for your teacher…');
   const T=await netMod();
   const room=T.joinRoom({appId:NET_APP,identity:'none',use:[T.roles()]},`${netRoomName(cls,code)}~${tid}`);
-  NET.role='student'; NET.cls=cls; NET.code=code; NET.tid=tid; setupRoom(room); if($('classUI')) $('classUI').hidden=true;
+  NET.role='student'; NET.cls=cls; NET.code=code; NET.tid=tid; stopScan(); setupRoom(room); if($('classUI')) $('classUI').hidden=true;
   NET.lesson.onChange(v=>applyLesson(v));
   setTimeout(()=>{ const v=NET.lesson&&NET.lesson.get(); if(v&&v.m) applyLesson(v); },1500);
   setTimeout(()=>{ if(NET.role==='student'&&!NET.teacherSeen) netStatus('Still looking for your teacher. Check the code, or ask your teacher.'); },20000);
@@ -1591,7 +1638,7 @@ async function fbStartTeaching(){
 }
 async function fbJoin(code){
   FB.base=`${FBC.db.replace(/\/+$/,'')}/bone1vr/${fbCls()}/${code}`;
-  NET.role='student'; NET.code=code; NET.transport='firebase';
+  NET.role='student'; NET.code=code; NET.transport='firebase'; stopScan();
   FB.devId=FB.devId||(()=>{ try{ let d=localStorage.getItem('bone1vr-dev'); if(!d){ d=Math.random().toString(36).slice(2,10); localStorage.setItem('bone1vr-dev',d); } return d; }catch(e){ return Math.random().toString(36).slice(2,10); } })();
   if($('classUI')) $('classUI').hidden=true;
   netStatus('Looking for your teacher…');
@@ -1752,6 +1799,9 @@ AFRAME.registerComponent('app',{
       $('imgIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadImage(state.module,URL.createObjectURL(f)); e.target.value=''; };
       $('glbIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadGLB(state.module,URL.createObjectURL(f)); e.target.value=''; };
       setTimeout(refreshRays,100);
+      $('scanBtn').onclick=()=>startScan(false); $('scanStop').onclick=stopScan;
+      if((isQuest||URLP.get('scan')==='1')&&!URLP.get('s')&&!(FB.auth&&FB.auth.refresh)) setTimeout(()=>startScan(true),800);
+      checkUpdate(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) checkUpdate(); });
     };
     if(this.el.hasLoaded) start(); else this.el.addEventListener('loaded',start);
     this.el.addEventListener('enter-vr',()=>{ $('ui').classList.add('min');
@@ -1789,7 +1839,10 @@ AFRAME.registerComponent('app',{
   <div class="row" id="phaseRow">
     <button id="credBtn" type="button">Credits</button>
     <button id="phTeach">Instructor teaching</button>
+    <button id="scanBtn" type="button">Scan to join</button>
   </div>
+  <div id="scanBox" hidden><video id="scanVid" muted playsinline style="width:100%;max-height:30vh;object-fit:cover;border-radius:8px;background:#000"></video>
+    <p class="small" id="scanMsg" style="margin:.3em 0">Look at your teacher's QR code to join.</p><button id="scanStop" type="button" class="alt">Stop camera</button></div>
   <div id="classUI">
     <p class="lbl">Class session (teacher laptop)</p>
     <div class="row" id="fbSignRow" hidden><button id="fbGoogle" type="button">Sign in with Google</button>
@@ -1824,7 +1877,7 @@ AFRAME.registerComponent('app',{
     <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
     <p><b>Hands:</b> point and pinch to press a button or select a bone. Point at a bone and make a fist to pull it into your hand; turn your hand to look at it; make a fist with your other hand next to it and pull apart to enlarge; open your hand to let go (near its orange outline it snaps back in).<br><b>Controllers:</b> trigger presses buttons; grip grabs bones; thumbstick moves a held bone closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
     <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
-    <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. Students scan the QR code with the headset, open the link and choose Join class. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
+    <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. On a Quest, the app opens its camera by itself: students just look at the QR code (click it to show it large on the projector) and they join. The first time, each headset asks to allow its cameras. Students can also press Scan to join, or Join class and type the 4-digit code. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
   </details>
 </div>
 <dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
