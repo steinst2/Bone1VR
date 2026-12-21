@@ -809,9 +809,11 @@ function boneCard(g){
 function boneRadius(g,node){ g.rad=g.rad||{}; if(g.rad[node]) return g.rad[node]; const b=new THREE.Box3(); g.e.groups[node].meshes.forEach(m=>b.expandByObject(m)); const r=b.getSize(new THREE.Vector3()).length()/2; return g.rad[node]=r; }
 function focusBone(g,node,force){
   const card=boneCard(g);
-  if(!node||(!force&&g.cardNode===node&&card.object3D.visible)){ g.cardNode=null; card.object3D.visible=false; return; }
+  const unglow=()=>{ (g.cardGlow||[]).forEach(x=>glow(x,null)); g.cardGlow=null; };
+  if(!node||(!force&&g.cardNode===node&&card.object3D.visible)){ unglow(); g.cardNode=null; card.object3D.visible=false; netPush(); return; }
   const m=g.e.groups[node]&&g.e.groups[node].meshes[0]; if(!m||!m.userData.lab) return;
-  g.cardNode=node; g.cardData={label:m.userData.lab.label,info:m.userData.lab.info}; redraw(card); card.object3D.visible=true; boneCardTick(g); showInfo(null);
+  unglow(); g.cardGlow=g.e.groups[node].meshes.slice(); g.cardGlow.forEach(x=>glow(x,0x9a4a00));
+  g.cardNode=node; g.cardData={label:m.userData.lab.label,info:m.userData.lab.info}; redraw(card); card.object3D.visible=true; boneCardTick(g); showInfo(null); netPush();
 }
 function boneCardTick(g){
   const card=g.card; if(!card||!card.object3D.visible||!g.cardNode||!g.e||!g.e.ready) return;
@@ -1439,7 +1441,7 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
-const APP_BUILD=15;
+const APP_BUILD=16;
 // Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
 function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
@@ -1495,7 +1497,7 @@ function netRoomName(cls,code){ return `class-${cls}-${code}`; }
 function lessonSnapshot(){
   const m=MODULES[state.module], on={};
   (tools[m.id]||[]).forEach(t=>{ if(t.toggle&&t.k!=='pull'&&state.tools[t.k]) on[t.k]=true; });
-  return {v:Date.now(),m:m.id,on,pulse:NET.pulse,sel:selStruct,fig:figIdx[m.id]||0,freeze:NET.freeze};
+  const g=groups[m.id]; return {v:Date.now(),m:m.id,on,pulse:NET.pulse,sel:selStruct,fig:figIdx[m.id]||0,freeze:NET.freeze,bone:(g&&g.cardNode)||null};
 }
 let fbPushT=null;
 function netPush(){ if(NET.role!=='teacher'||NET.applying) return;
@@ -1514,6 +1516,7 @@ function applyLesson(v){
     if(v.pulse&&v.pulse.n!==NET.lastPulse){ const first=NET.lastPulse===null; NET.lastPulse=v.pulse.n; const t=(tools[v.m]||[]).find(t=>t.k===v.pulse.k); if(t&&!t.toggle&&!first) runTool(t); }
     if((v.sel??-1)!==selStruct){ if(v.sel>=0) selectStructure(v.sel); else { clearStructHL(); selStruct=-1; redraw(diagramPanel); } }
     if((figIdx[v.m]||0)!==(v.fig||0)){ figIdx[v.m]=v.fig||0; loadFig(curFig()); redraw(diagramPanel); }
+    const bg=groups[v.m]; if(bg&&bg.e&&bg.e.ready&&(v.bone||null)!==(bg.cardNode||null)){ if(v.bone&&bg.e.groups[v.bone]) focusBone(bg,v.bone,true); else if(!v.bone) focusBone(bg,null); }
     NET.applying=false;
   });
   NET.applying=false;
