@@ -109,6 +109,7 @@ const CREDITS = [
   { what:'Female and male pelvis models (Module 5)', who:'Human Reference Atlas, HuBMAP. Created by Kristen Browne and Heidi Schlehlein; from Visible Human Project data, U.S. National Library of Medicine', license:'CC BY 4.0', link:'https://purl.humanatlas.io/ref-organ/pelvis-female', note:'Recolored, recentered and split for interaction. The coccyx in the spine model is taken from the male pelvis and fitted to the sacrum. Male model: https://purl.humanatlas.io/ref-organ/pelvis-male' },
   { what:'Skull, vertebral column, ribs and sternum, right arm, wrist and hand, and right hip bone, leg and foot bone models', who:'BodyParts3D, © The Database Center for Life Science', license:'CC BY-SA 2.1 Japan', link:'https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html', note:'Converted from STL to GLB, simplified, and the radius and ulna trimmed to their distal ends. These modified models are shared under the same license.' },
   { what:'Osteon, growth plate and long bone cutaway models (section 7.1)', who:'Simplified models built for this app', license:'Original work', link:null, note:'' },
+  { what:'Textbook figures in the diagram panel (Figures 6.6–8.19, as captioned)', who:'OpenStax, Anatomy and Physiology 2e (Betts et al.), Rice University', license:'CC BY 4.0', link:'https://openstax.org/books/anatomy-and-physiology-2e/pages/1-introduction', note:'Access for free at openstax.org. Images resized; otherwise unchanged.' },
   { what:'A-Frame WebXR framework', who:'A-Frame authors (Supermedium and contributors)', license:'MIT License', link:'https://aframe.io', note:'Includes three.js (MIT License).' },
   { what:'Landmark positions and pubic arch traces', who:'Measured for this app from the pelvis (CC BY 4.0) and BodyParts3D (CC BY-SA 2.1 Japan) models', license:'Same licenses as the models they come from', link:null, note:'Jugular foramen positions are estimated.' }
 ];
@@ -233,6 +234,25 @@ function showInfo(label,info,pinned){
 }
 
 /* ---------------- hand ray: point + pinch, and fingertip poke for buttons ---------------- */
+
+/* Two-hand stretch: pinch the same grabbable thing with both hands, then pull apart or push together to scale it.
+   One-hand moving is A-Frame's own grabbable; this only adds the scaling. Pins and tags are children, so they follow. */
+AFRAME.registerComponent('two-hand-scale', {
+  init(){ this.p={left:false,right:false}; this.on=null; this.a=new THREE.Vector3(); this.b=new THREE.Vector3();
+    ['left','right'].forEach(h=>{ const el=document.getElementById(h[0]+'hand'); if(!el) return;
+      el.addEventListener('pinchstarted',()=>this.p[h]=true); el.addEventListener('pinchended',()=>{ this.p[h]=false; this.on=null; }); }); },
+  grabTarget(h){ const el=document.getElementById(h[0]+'hand'), g=el&&el.components['hand-tracking-grab-controls']; if(!g) return null;
+    let t=g.grabbedEl||g.collidedEl; while(t&&t!==this.el&&!t.hasAttribute('grabbable')) t=t.parentEl; return t&&t.hasAttribute('grabbable')?t:null; },
+  tip(h,v){ const c=document.getElementById(h[0]+'hand').components['hand-tracking-controls']; return c&&c.hasPoses?v.copy(c.indexTipPosition):null; },
+  tick(){
+    if(!(this.p.left&&this.p.right)){ this.on=null; return; }
+    if(!this.tip('left',this.a)||!this.tip('right',this.b)) return;
+    const d=this.a.distanceTo(this.b);
+    if(!this.on){ const t=this.grabTarget('left')||this.grabTarget('right'); if(!t) return; this.on={t,d0:d,s0:t.object3D.scale.x}; return; }
+    const s=Math.max(.3,Math.min(4,this.on.s0*d/Math.max(this.on.d0,.02)));
+    this.on.t.object3D.scale.setScalar(s);
+  }
+});
 AFRAME.registerComponent('hand-ray', {
   schema:{hand:{default:'right'}},
   init(){
@@ -824,7 +844,7 @@ const VIEW = [
 ];
 function rotHolder(x,y){ const r=holder.object3D.rotation, x0=r.x, y0=r.y; tween(400,p=>{ r.x=x0+(x*Math.PI/180)*ease(p); r.y=y0+(y*Math.PI/180)*ease(p); }); }
 function scaleHolder(f){ const s=holder.object3D.scale.x, t=Math.max(.3,Math.min(4,s*f)); tween(300,p=>holder.object3D.scale.setScalar(s+(t-s)*ease(p))); }
-function resetHolder(){ const H=holder.object3D; stage.object3D.attach(H); H.position.set(.45,1.32,.05); H.rotation.set(0,-.3,0); H.scale.setScalar(1); anim.spin=false; syncViewButtons(); }
+function resetHolder(){ const H=holder.object3D; stage.object3D.attach(H); H.position.set(.45,1.32,.05); H.rotation.set(0,-.3,0); H.scale.setScalar(1); Object.values(groups).forEach(g=>{ const o=g.object3D; if(o.parent!==H) H.attach(o); o.position.set(0,0,0); o.rotation.set(0,0,0); o.scale.setScalar(1); }); anim.spin=false; syncViewButtons(); }
 function placeHere(){
   const cam=scene.camera, p=new THREE.Vector3(), q=new THREE.Quaternion(); cam.getWorldPosition(p); cam.getWorldQuaternion(q);
   const f=new THREE.Vector3(0,0,-1).applyQuaternion(q); f.y=0; f.normalize();
@@ -848,8 +868,10 @@ function buildDashboard(){
   teachRoot=ent(stage,{}); teachRoot.object3D.visible=false;
   const title=panel(teachRoot,1.3,.1,'0 1.93 -.05',(c,W,H)=>{ const m=MODULES[state.module]; c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,m.title,W-20,64,800); c.fillText(m.title,W/2,H/2); },700);
   teachRoot.titleEl=title;
-  diagramPanel=panel(teachRoot,.8,.68,'-.5 1.45 0',drawDiagram,900);
+  diagramPanel=panel(teachRoot,.8,.68,'-.5 1.45 0',drawDiagram,1800);
   diagramPanel.setAttribute('rotation','0 18 0');
+  diagramPanel.classList.add('clickable'); diagramPanel.addEventListener('click',ev=>{ if(ev.target===diagramPanel) zoomDiagram(); });
+  figBtn=button(diagramPanel,{label:'Next figure',w:.17,h:.045,pos:'.29 .302 .01',onClick:()=>nextFig()});
   holder=ent(teachRoot,{position:'.45 1.32 .05',rotation:'0 -17 0'});
   ent(teachRoot,{geometry:'primitive: cylinder; radius: .2; height: .012; segmentsRadial: 48',material:'color: #3a3442; roughness: .6',position:'.45 1.08 .05'});
   ent(teachRoot,{geometry:'primitive: torus; radius: .2; radiusTubular: .004; segmentsTubular: 64',material:'color: #e2552d; emissive: #e2552d; emissiveIntensity: .4',position:'.45 1.087 .05',rotation:'90 0 0'});
@@ -897,15 +919,38 @@ function showCredits(on,fromDialog){
 let noteText='';
 function note(t){ noteText=t; redraw(notePanel); }
 
-function drawDiagram(c,W,H){
-  const m=MODULES[state.module], img=images[state.module];
+/* OpenStax Anatomy and Physiology 2e figures (CC BY 4.0), shown in the diagram panel. Click the panel or Next figure to step through. */
+const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec8d1f09920fb59c","figures/fig-6-6.jpg"]},"6.7":{"t":"Anatomy of a long bone","u":["/_blob/d0f3bffffb9a0a427d920d5f3df39901","figures/fig-6-7.jpg"]},"6.16":{"t":"Intramembranous ossification","u":["/_blob/e2395ec334ca5693a3a1d67a72112f90","figures/fig-6-16.jpg"]},"6.17":{"t":"Endochondral ossification","u":["/_blob/52d8b01e9351eafd23821e419a8b5d9f","figures/fig-6-17.jpg"]},"6.18":{"t":"Longitudinal bone growth","u":["/_blob/edf1a9c23f0c8bec788789d28bd84e55","figures/fig-6-18.jpg"]},"6.19":{"t":"Epiphyseal plate to epiphyseal line","u":["/_blob/17807d57a90aa385a20e1b50cf04837e","figures/fig-6-19.jpg"]},"7.4":{"t":"Anterior view of skull","u":["/_blob/bfb2d8967222112ae215c420ed25407c","figures/fig-7-4.jpg"]},"7.5":{"t":"Lateral view of skull","u":["/_blob/d997eeeac5362291b0d0972013cd3939","figures/fig-7-5.jpg"]},"7.8":{"t":"Base of skull","u":["/_blob/2de3a70f3a93a5d9dc5b209f0de43b14","figures/fig-7-8.jpg"]},"7.19":{"t":"Hyoid bone","u":["/_blob/33deb31ac5407d3b65bf3601260bf5d0","figures/fig-7-19.jpg"]},"7.20":{"t":"Vertebral column","u":["/_blob/b86785ef019dead70d5a5e244983ba2a","figures/fig-7-20.jpg"]},"7.23":{"t":"Parts of a typical vertebra","u":["/_blob/83db76ed423f3a43901bcd1821780a32","figures/fig-7-23.jpg"]},"7.25":{"t":"Cervical vertebrae","u":["/_blob/eb840f2ae5359b40b6646d04274ae0e3","figures/fig-7-25.jpg"]},"7.26":{"t":"Thoracic vertebrae","u":["/_blob/1e52e5266d9bf3e11fc08a2bcec4ce0b","figures/fig-7-26.jpg"]},"7.28":{"t":"Lumbar vertebrae","u":["/_blob/afe6f18b1ff33b52296afc96ff5e7520","figures/fig-7-28.jpg"]},"7.32":{"t":"Thoracic cage","u":["/_blob/0c77f925a2727da040d9da086f401170","figures/fig-7-32.jpg"]},"7.33":{"t":"Newborn skull","u":["/_blob/fd436b924b890cd4383c362ef89fb217","figures/fig-7-33.jpg"]},"8.3":{"t":"Pectoral girdle","u":["/_blob/8f6b6a1f89492ddf255d3a2381beffcd","figures/fig-8-3.jpg"]},"8.4":{"t":"Scapula","u":["/_blob/d0a63f0fb1551220fca1aa08bd2d80ea","figures/fig-8-4.jpg"]},"8.5":{"t":"Humerus and elbow joint","u":["/_blob/3e3a6d0db28d44558237c8c021d86d22","figures/fig-8-5.jpg"]},"8.6":{"t":"Ulna and radius","u":["/_blob/2c24de54d4ab24e73c34e586808c2c33","figures/fig-8-6.jpg"]},"8.7":{"t":"Bones of the wrist and hand","u":["/_blob/20bfed2b22c9999c9f9012c1f0885033","figures/fig-8-7.jpg"]},"8.12":{"t":"Pelvis","u":["/_blob/0f3c15134c38c44c44b04c5ca8cbc362","figures/fig-8-12.jpg"]},"8.13":{"t":"The hip bone","u":["/_blob/746e4ec1b26f1461e8065c972fd7188e","figures/fig-8-13.jpg"]},"8.15":{"t":"Male and female pelvis","u":["/_blob/3fb498f2c597b47f95e752b9bea51c18","figures/fig-8-15.jpg"]},"8.16":{"t":"Femur and patella","u":["/_blob/6a6e4d9785893157afa7bd8ff5f32971","figures/fig-8-16.jpg"]},"8.18":{"t":"Tibia and fibula","u":["/_blob/012ca4f4519d9b2fd902b226966d6d4b","figures/fig-8-18.jpg"]},"8.19":{"t":"Bones of the foot","u":["/_blob/108fd42281742c6c94a7512c2f7ef1e5","figures/fig-8-19.jpg"]}};
+const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"]};
+const figImgs={}, figIdx={};
+let figBtn=null, diagZoom=false;
+/* Tap the diagram to bring it forward at nearly twice the size; tap again to put it back. */
+function zoomDiagram(on){
+  diagZoom=on===undefined?!diagZoom:on;
+  const o=diagramPanel.object3D, p0=o.position.clone(), r0=o.rotation.y, s0=o.scale.x;
+  const p1=diagZoom?new THREE.Vector3(-.18,1.5,.32):new THREE.Vector3(-.5,1.45,0), r1=diagZoom?0:18*Math.PI/180, s1=diagZoom?1.8:1;
+  o.rotation.x=0; o.rotation.z=0;
+  tween(450,p=>{ const e=ease(p); o.position.lerpVectors(p0,p1,e); o.rotation.y=r0+(r1-r0)*e; o.scale.setScalar(s0+(s1-s0)*e); });
+  diagramPanel.removeAttribute('grabbable'); diagramPanel.removeAttribute('obb-collider');
+  if(diagZoom) setTimeout(()=>{ if(diagZoom){ diagramPanel.setAttribute('obb-collider','minimumColliderDimension: .08'); diagramPanel.setAttribute('grabbable',''); } },500);
+  note(diagZoom?'Figure popped out. Pinch it to move it; pinch with both hands and pull apart to stretch it. Tap it again to put it back.':'Figure back in place.');
+}
+function figList(){ return FIGS_BY[MODULES[state.module].id]||[]; }
+function curFig(){ const L=figList(); return L.length?L[(figIdx[MODULES[state.module].id]||0)%L.length]:null; }
+function loadFig(n){ if(figImgs[n]!==undefined) return; figImgs[n]=null; let k=0; const im=new Image(); im.onload=()=>{ figImgs[n]=im; if(curFig()===n) redraw(diagramPanel); }; im.onerror=()=>{ if(++k<FIG[n].u.length) im.src=FIG[n].u[k]; }; im.src=FIG[n].u[0]; }
+function nextFig(){ const id=MODULES[state.module].id, L=figList(); if(L.length<2) return; figIdx[id]=((figIdx[id]||0)+1)%L.length; loadFig(curFig()); redraw(diagramPanel); }
+function syncFigButton(){ if(!figBtn) return; setVis(figBtn,figList().length>1); figList().forEach(loadFig); }
+function drawDiagram(c,W,H){ const k=W/900; c.save(); c.scale(k,k); drawDiagram0(c,W/k,H/k); c.restore(); }
+function drawDiagram0(c,W,H){
+  const m=MODULES[state.module], fn=curFig(), img=images[state.module]||(fn&&figImgs[fn])||null;
   rr(c,0,0,W,H,28); c.fillStyle='#fbf7ef'; c.fill();
   c.fillStyle='#e2552d'; rr(c,0,0,W,86,28); c.fill(); c.fillRect(0,50,W,36);
   c.fillStyle='#fff'; c.textBaseline='middle'; c.textAlign='left'; c.font='700 40px system-ui, sans-serif'; c.fillText(`${SECTIONS.find(S=>S.id===m.sec).short}  ·  ${m.vshort}`,32,44);
   const ix=32, iy=110, iw=W-64, ih=H*.5;
   if(img){ const s=Math.min(iw/img.width, ih/img.height), w=img.width*s, h=img.height*s; c.drawImage(img, ix+(iw-w)/2, iy+(ih-h)/2, w, h); }
   else { c.setLineDash([16,12]); c.lineWidth=4; c.strokeStyle='#b9ab95'; rr(c,ix,iy,iw,ih,18); c.stroke(); c.setLineDash([]); c.fillStyle='#6d6253'; c.textAlign='center'; c.font='700 36px system-ui, sans-serif'; c.fillText('Diagram goes here',W/2,iy+ih/2-26); c.font='400 28px system-ui, sans-serif'; c.fillText(m.fig,W/2,iy+ih/2+18); c.fillText('Use "Load diagram image" in the side panel',W/2,iy+ih/2+56); }
-  let y=iy+ih+50; c.textAlign='left'; c.textBaseline='alphabetic';
+  if(!images[state.module]&&fn){ const L=figList(); c.textAlign='center'; c.textBaseline='alphabetic'; c.fillStyle='#6d6253'; const cap=`OpenStax A&P 2e, Figure ${fn}: ${FIG[fn].t}${L.length>1?`  (${L.indexOf(fn)+1} of ${L.length})`:''}  ·  CC BY 4.0`; fitText(c,cap,W-80,22,600); c.fillText(cap, W/2, iy+ih+26); }
+  let y=iy+ih+64; c.textAlign='left'; c.textBaseline='alphabetic';
   c.fillStyle='#1d1a17'; c.font='800 32px system-ui, sans-serif'; c.fillText('Structures',32,y);
   c.fillText('Talking points',W/2+8,y); y+=40;
   c.font='500 26px system-ui, sans-serif'; let y1=y;
@@ -946,7 +991,8 @@ function setModule(i,force){
   buildToolButtons(); buildViewButtons();
   const si=SECTIONS.findIndex(S=>S.id===m.sec); modBtns3D.forEach((b,j)=>b.setOn(j===si));
   document.querySelectorAll('#modRow button').forEach((b,j)=>b.classList.toggle('on',j===si));
-  redraw(teachRoot.titleEl); redraw(diagramPanel);
+  if(diagZoom) zoomDiagram(false);
+  syncFigButton(); redraw(teachRoot.titleEl); redraw(diagramPanel);
   refreshRays();
 }
 function buildToolButtons(){
@@ -1073,7 +1119,7 @@ AFRAME.registerComponent('app',{
 <dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
 <div id="toast" role="status"></div>
 
-<a-scene id="scene" xr-mode-ui="XRMode: xr" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30" loading-screen="enabled: false" app>
+<a-scene id="scene" two-hand-scale xr-mode-ui="XRMode: xr" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30" loading-screen="enabled: false" app>
   <a-sky color="#201d26" hide-on-enter-ar></a-sky>
   <a-entity light="type: ambient; intensity: 0.75"></a-entity>
   <a-entity light="type: directional; intensity: 1.2" position="1 3 2"></a-entity>
