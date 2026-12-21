@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skeleton lecture: instructor mode</title>
+<meta name="claude:search" content="A WebXR mixed-reality lecture viewer for teaching the skeletal system on a Meta Quest 3. An instructor steps through five modules (osteon and growth plate, skull base foramina, the C1 atlas and C2 axis pivot, carpal wrist assembly, and male versus female pelvis), each with a 2D diagram panel beside an interactive 3D model. Parts light up and name themselves when pointed at, and each module has its own demonstration tools such as peeling lamellae, exploding the carpals or overlaying pelvises. Real bone models: a skull that explodes into its cranial and facial bones with foramina and nerve and vessel paths, an atlas that turns on the dens, a right wrist whose carpals float apart, and Visible Human pelvises that explode, peel to show spongy bone and carry landmark pins. Works in a desktop browser with the mouse, and in passthrough AR with hand tracking or controllers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4efe6,#16151a);--ink:light-dark(#1d1a17,#f1ebe1);--card:light-dark(#fffdf8,#221f27);--line:light-dark(#d8cfc0,#3a3542);--acc:#e2552d;--bone:#e8dcc4}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#16151a;color:var(--ink);font:15px/1.45 Archivo,system-ui,sans-serif;overflow:hidden}
+#ui{position:fixed;top:12px;left:12px;z-index:10;width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 14px 12px;box-shadow:0 10px 40px #0006}
+#ui.min{max-height:56px;overflow:hidden}
+h1{font-size:19px;line-height:1.1;margin:0;font-weight:800}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.sub{font-size:13px;opacity:.75;margin:2px 0 0}
+button{font:600 14px Archivo,system-ui,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:9px;padding:9px 11px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button[disabled]{opacity:.45;cursor:not-allowed}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.lbl{font-size:12.5px;font-weight:600;opacity:.7;margin:8px 0 0}
+.mods button{flex:1 1 30%}
+#info{background:var(--bg);border-radius:9px;padding:9px 10px;min-height:44px;font-size:14px}
+#info b{display:block}
+label.file{display:inline-flex;align-items:center;gap:6px;font:600 14px Archivo,system-ui,sans-serif;border:1px dashed var(--line);border-radius:9px;padding:9px 11px;min-height:40px;cursor:pointer}
+label.file input{display:none}
+details{margin-top:10px;font-size:13.5px}
+summary{cursor:pointer;font-weight:600}
+details p{margin:6px 0}
+dialog#credits{max-width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);border:1px solid var(--line);border-radius:14px;padding:18px 20px;background:var(--card);color:var(--ink)}
+dialog#credits::backdrop{background:#0008}
+dialog#credits h2{font-size:22px;margin:0 0 4px}
+dialog#credits li{margin:0 0 10px}
+dialog#credits a{color:var(--acc)}
+.small{font-size:13px;opacity:.75}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1d1a17;color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .25s;z-index:20;pointer-events:none}
+#toast.show{opacity:1}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.7.0/dist/aframe.min.js"></script>
+<script>
+{
+/* =====================================================================
+   CONTENT CONFIG: swap in your own assets here for the hosted version.
+   diagram.url and model.url can be any same-site or CORS-enabled URL.
+   ===================================================================== */
+const MODULES = [
+  { id:'osteon', short:'1 Osteon', title:'Bone histology and growth',
+    fig:'OpenStax A&P, Fig. 6.13 / 6.16 (check numbers against your edition)', diagram:{url:null}, model:{url:null},
+    structures:['Osteon (Haversian system)','Central (Haversian) canal','Concentric lamellae','Lacunae and osteocytes','Canaliculi','Perforating (Volkmann) canal','Epiphyseal plate: 4 zones'],
+    points:['Lamellae are rings of matrix laid down around one central canal.','Osteocytes sit in lacunae and reach each other through canaliculi.','Growth plate: reserve, proliferative, maturation and hypertrophy, calcified matrix.'] },
+  { id:'skull', short:'2 Skull base', title:'Skull base and cranial foramina',
+    fig:'OpenStax A&P, Fig. 7.5 inferior view (check edition)', diagram:{url:null}, model:{url:null},
+    structures:['Cranial bones (8) vs facial bones','Foramen magnum','Occipital condyles','Foramen ovale (sphenoid)','Carotid canal (temporal)','Jugular foramen','Paths of nerves and vessels'],
+    points:['The medulla becomes the spinal cord at the foramen magnum.','Occipital condyles sit on the atlas: the "yes" joint.','Trace pathways shows what passes through each opening.'] },
+  { id:'c1c2', short:'3 C1–C2', title:'Atlas and axis pivot',
+    fig:'OpenStax A&P, Fig. 7.19 / Gray\u2019s Fig. 85–86 (public domain)', diagram:{url:null}, model:{url:null},
+    structures:['C1 atlas: anterior and posterior arches','Vertebral and transverse foramina','C2 axis: body and dens','Bifid spinous process of C2','Atlantoaxial pivot joint'],
+    points:['The atlas has no body; its ring turns around the dens.','Normal turn is roughly 40–45° to each side, the "no" motion.','Drag the atlas, or use Turn left and Turn right.'] },
+  { id:'carpals', short:'4 Wrist', title:'Carpal wrist assembly',
+    fig:'OpenStax A&P, Fig. 7.25 (check edition)', diagram:{url:null}, model:{url:null},
+    structures:['Proximal row: scaphoid, lunate, triquetrum, pisiform','Distal row: trapezium, trapezoid, capitate, hamate','Radius and ulna (distal ends)','Metacarpals 1–5'],
+    points:['Right hand, anterior view: the thumb side is on your left.','The scaphoid and lunate meet the radius.','Mnemonic: Sally Left The Party To Take Cathy Home.'] },
+  { id:'pelvis', short:'5 Pelvis', title:'Pelvic girdle and sex differences',
+    fig:'OpenStax A&P, Fig. 7.30 (check edition)', diagram:{url:null}, model:{url:null},
+    structures:['Ilium, ischium, pubis (fused hip bone)','Sacrum and coccyx','Acetabulum','Pubic symphysis','Obturator foramen','Iliac crest, ASIS','Ischial tuberosity','Sacroiliac joint','Pelvic inlet, pubic arch'],
+    points:['Textbook pubic arch: usually over 90° in females, under 90° in males.','The female inlet is wider and rounder; the male inlet is heart-shaped.','Models: HRA Visible Human pelvises (CC BY 4.0), compact and spongy bone.'] }
+];
+
+/* Credits: add an entry for every model, image or library the app uses. */
+const CREDITS = [
+  { what:'Female and male pelvis models (Module 5)', who:'Human Reference Atlas, HuBMAP. Created by Kristen Browne and Heidi Schlehlein; from Visible Human Project data, U.S. National Library of Medicine', license:'CC BY 4.0', link:'https://purl.humanatlas.io/ref-organ/pelvis-female', note:'Recolored, recentered and split for interaction. Male model: https://purl.humanatlas.io/ref-organ/pelvis-male' },
+  { what:'Skull, atlas and axis, and right wrist and hand bone models (Modules 2–4)', who:'BodyParts3D, © The Database Center for Life Science', license:'CC BY-SA 2.1 Japan', link:'https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html', note:'Converted from STL to GLB, simplified, and the radius and ulna trimmed to their distal ends. These modified models are shared under the same license.' },
+  { what:'Osteon and growth plate models (Module 1)', who:'Simplified models built for this app', license:'Original work', link:null, note:'' },
+  { what:'A-Frame WebXR framework', who:'A-Frame authors (Supermedium and contributors)', license:'MIT License', link:'https://aframe.io', note:'Includes three.js (MIT License).' },
+  { what:'Landmark positions and pubic arch traces', who:'Measured for this app from the pelvis (CC BY 4.0) and BodyParts3D (CC BY-SA 2.1 Japan) models', license:'Same licenses as the models they come from', link:null, note:'Jugular foramen positions are estimated.' }
+];
+
+/* ---------------- shared state (kept serializable for later sync) ---------------- */
+const state = { phase:null, module:0, tools:{}, pinned:null };
+const tools = {};            // per-module tool handlers, filled by builders
+const builders = {};         // per-module model builders
+const groups = {};           // per-module placeholder roots
+const glbEls = {};           // per-module loaded glb entities
+const images = {};           // per-module diagram images
+const tweens = [];
+let scene, stage, holder, diagramPanel, tipPanel, notePanel, menuRoot, teachRoot, toolBar3D;
+let hovered = null, pinnedEl = null;
+let anim = { growth:false, flow:false, spin:false, shake:false, t:0 };
+
+const $ = id => document.getElementById(id);
+const toast = msg => { const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove('show'),2200); };
+const ease = p => p<.5 ? 2*p*p : 1-((-2*p+2)**2)/2;
+function tween(dur, fn, done){ tweens.push({t0:performance.now(), dur, fn, done}); }
+
+/* A-Frame 1.7 leaves obb-collider's model-loaded listener behind after removal; clean it up */
+{ const OC=AFRAME.components['obb-collider'].Component.prototype, onML=OC.onModelLoaded, rm=OC.remove;
+  OC.onModelLoaded=function(){ if(!this.data||this.el.components['obb-collider']!==this) return; onML.call(this); };
+  OC.remove=function(){ this.el.removeEventListener('model-loaded',this.onModelLoaded); rm.call(this); }; }
+
+/* ---------------- canvas-drawn panels (no remote fonts needed) ---------------- */
+AFRAME.registerComponent('cpanel', {
+  schema:{ w:{default:.2}, h:{default:.1}, res:{default:700} },
+  init(){
+    const d=this.data, c=document.createElement('canvas');
+    c.width=Math.round(d.w*d.res); c.height=Math.round(d.h*d.res);
+    this.c=c; this.ctx=c.getContext('2d');
+    this.tex=new THREE.CanvasTexture(c); this.tex.colorSpace=THREE.SRGBColorSpace; this.tex.anisotropy=4;
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(d.w,d.h), new THREE.MeshBasicMaterial({map:this.tex, transparent:true}));
+    this.el.setObject3D('mesh', m); this.redraw();
+  },
+  redraw(){ if(!this.ctx) return; this.ctx.clearRect(0,0,this.c.width,this.c.height); if(this.el.draw) this.el.draw(this.ctx,this.c.width,this.c.height); this.tex.needsUpdate=true; }
+});
+const redraw = el => el && el.components && el.components.cpanel && el.components.cpanel.redraw();
+
+function rr(c,x,y,w,h,r){ c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+function fitText(c,txt,maxW,size,weight){ let s=size; do{ c.font=`${weight||600} ${s}px system-ui, Segoe UI, Roboto, sans-serif`; s-=2; } while(c.measureText(txt).width>maxW && s>10); }
+function wrap(c,txt,x,y,maxW,lh){ const words=txt.split(' '); let line=''; for(const w of words){ const t=line?line+' '+w:w; if(c.measureText(t).width>maxW && line){ c.fillText(line,x,y); y+=lh; line=w; } else line=t; } if(line){ c.fillText(line,x,y); y+=lh; } return y; }
+
+function ent(parent, attrs, cls){
+  const e=document.createElement('a-entity');
+  for(const k in attrs) e.setAttribute(k, attrs[k]);
+  if(cls) cls.split(' ').forEach(x=>e.classList.add(x));
+  parent.appendChild(e); return e;
+}
+function panel(parent, w, h, pos, draw, res){ const e=document.createElement('a-entity'); e.draw=draw; e.setAttribute('cpanel',{w,h,res:res||700}); e.setAttribute('position',pos); parent.appendChild(e); return e; }
+
+/* ---------------- 3D buttons ---------------- */
+function button(parent, o){
+  const e=document.createElement('a-entity');
+  e.classList.add('clickable','ui');
+  e.st={hover:false,on:false,disabled:!!o.disabled};
+  e.ui={w:o.w||.13,h:o.h||.055};
+  e.label=o.label;
+  e.draw=(c,W,H)=>{
+    const s=e.st;
+    rr(c,4,4,W-8,H-8,H*.22);
+    c.fillStyle = s.disabled?'#3b3742':s.on?'#e2552d':s.hover?'#fff3e2':'#f4ead9'; c.fill();
+    c.lineWidth=4; c.strokeStyle=s.hover?'#e2552d':'#00000033'; c.stroke();
+    c.fillStyle = s.disabled?'#8d8696':s.on?'#fff':'#1d1a17';
+    c.textAlign='center'; c.textBaseline='middle';
+    fitText(c,e.label,W-24,Math.round(H*.42),700);
+    c.fillText(e.label,W/2,H/2+1);
+  };
+  e.setAttribute('cpanel',{w:e.ui.w,h:e.ui.h,res:900});
+  e.setAttribute('position',o.pos||'0 0 0');
+  let last=0;
+  e.press=()=>{ const n=performance.now(); if(n-last<300||e.st.disabled) return; last=n; o.onClick&&o.onClick(e); };
+  e.addEventListener('mouseenter',()=>{e.st.hover=true;redraw(e);});
+  e.addEventListener('mouseleave',()=>{e.st.hover=false;redraw(e);});
+  e.addEventListener('click',e.press);
+  e.setOn=v=>{e.st.on=!!v;redraw(e);};
+  e.setLabel=t=>{e.label=t;redraw(e);};
+  parent.appendChild(e); return e;
+}
+
+/* ---------------- visibility + raycast targets ---------------- */
+function setVis(el, v){
+  el.object3D.visible=v;
+  el.querySelectorAll('[data-click]').forEach(x=>x.classList.toggle('clickable',v && isShown(x)));
+  if(el.dataset && el.dataset.click!==undefined) el.classList.toggle('clickable',v);
+  refreshRays();
+}
+function isShown(el){ let o=el.object3D; while(o){ if(!o.visible) return false; o=o.parent; } return true; }
+function refreshRays(){ document.querySelectorAll('[raycaster]').forEach(r=>{ const c=r.components.raycaster; c&&c.refreshObjects&&c.refreshObjects(); }); }
+
+/* ---------------- parts: hover = glow + name, click = pin ---------------- */
+function glow(obj,hex){ obj.traverse(m=>{ if(m.isMesh&&m.material&&m.material.emissive){ if(m.userData.e0===undefined) m.userData.e0=m.material.emissive.getHex(); m.material.emissive.setHex(hex===null?m.userData.e0:hex); } }); }
+function part(parent, geom, mat, pos, label, info, extra){
+  const e=ent(parent, Object.assign({geometry:geom, material:Object.assign({roughness:.85, metalness:0}, mat), position:pos||'0 0 0'}, extra||{}), 'clickable part');
+  e.dataset.click=''; e.dataset.label=label; e.dataset.info=info||'';
+  wirePart(e);
+  return e;
+}
+function wirePart(e){
+  e.addEventListener('mouseenter',ev=>{ hovered=e; if(pinnedEl!==e) glow(e.object3D,0x5a3a10); if(!pinnedEl) showInfo(nameOf(e,ev),e.dataset.info); });
+  e.addEventListener('mouseleave',()=>{ if(hovered===e) hovered=null; if(pinnedEl!==e) glow(e.object3D,null); if(!pinnedEl) showInfo(null); });
+  e.addEventListener('click',ev=>{
+    if(pinnedEl===e){ glow(e.object3D,null); pinnedEl=null; state.pinned=null; showInfo(null); return; }
+    if(pinnedEl) glow(pinnedEl.object3D,null);
+    pinnedEl=e; state.pinned=nameOf(e,ev); glow(e.object3D,0x9a4a00); showInfo(state.pinned,e.dataset.info,true);
+  });
+}
+function nameOf(e,ev){
+  if(e.dataset.glb!==undefined){ const o=ev&&ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; return (o&&o.name)? o.name.replace(/[_.]+/g,' ') : 'Model'; }
+  return e.dataset.label;
+}
+function clearPin(){ if(pinnedEl) glow(pinnedEl.object3D,null); pinnedEl=null; if(typeof pbPinned!=='undefined'&&pbPinned){ pbGlow(pbPinned.e,pbPinned.grp,0); pbPinned=null; } state.pinned=null; showInfo(null); }
+
+let tipData={label:null,info:'',pinned:false};
+function showInfo(label,info,pinned){
+  tipData={label,info:info||'',pinned:!!pinned};
+  if(tipPanel){ tipPanel.object3D.visible=!!label; redraw(tipPanel); }
+  $('info').innerHTML = label ? `<b></b><span></span>` : 'Point at or click any part of the model.';
+  if(label){ $('info').querySelector('b').textContent=label+(pinned?'  (pinned)':''); $('info').querySelector('span').textContent=info||''; }
+}
+
+/* ---------------- hand ray: point + pinch, and fingertip poke for buttons ---------------- */
+AFRAME.registerComponent('hand-ray', {
+  schema:{hand:{default:'right'}},
+  init(){
+    this.rc=new THREE.Raycaster(); this.rc.far=6;
+    this.tip=new THREE.Vector3(); this.sh=new THREE.Vector3(); this.dir=new THREE.Vector3(); this.head=new THREE.Vector3(); this.q=new THREE.Quaternion();
+    const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1)]);
+    this.line=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xff8a4c,transparent:true,opacity:.85}));
+    this.line.visible=false; this.line.frustumCulled=false;
+    this.el.sceneEl.object3D.add(this.line);
+    this.hit=null; this.down=null; this.pokeArmed={};
+    this.el.addEventListener('pinchstarted',()=>this.pinch(true));
+    this.el.addEventListener('pinchended',()=>this.pinch(false));
+    this.loc=new THREE.Vector3(); this.inv=new THREE.Matrix4();
+  },
+  pinch(on){
+    const g=this.el.components['hand-tracking-grab-controls'];
+    if(on){ if(g&&g.collidedEl) return; if(this.hit){ this.down=this.hit; this.hit.emit('mousedown',{cursorEl:this.el,intersection:this.lastI}); } }
+    else if(this.down){ const d=this.down; this.down=null; d.emit('mouseup',{cursorEl:this.el}); if(d===this.hit) d.emit('click',{cursorEl:this.el,intersection:this.lastI}); }
+  },
+  tick(){
+    const h=this.el.components['hand-tracking-controls'];
+    if(!h||!h.hasPoses){ this.line.visible=false; if(this.hit){ this.hit.emit('mouseleave',{cursorEl:this.el}); this.hit=null; } return; }
+    this.tip.copy(h.indexTipPosition);
+    const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld(); this.tip.applyMatrix4(rig.matrixWorld);
+    const cam=this.el.sceneEl.camera; cam.getWorldPosition(this.head); cam.getWorldQuaternion(this.q);
+    const side=new THREE.Vector3(this.data.hand==='right'?.17:-.17,-.22,0).applyQuaternion(this.q); side.y=-.22;
+    this.sh.copy(this.head).add(side);
+    this.dir.subVectors(this.tip,this.sh).normalize();
+    this.rc.set(this.tip,this.dir);
+    // poke buttons with the fingertip
+    for(const b of document.querySelectorAll('.ui.clickable')){
+      if(!isShown(b)) continue;
+      b.object3D.updateMatrixWorld(); this.inv.copy(b.object3D.matrixWorld).invert();
+      this.loc.copy(this.tip).applyMatrix4(this.inv);
+      const inside=Math.abs(this.loc.x)<b.ui.w/2&&Math.abs(this.loc.y)<b.ui.h/2;
+      const k=b.object3D.uuid;
+      if(inside&&Math.abs(this.loc.z)<.012){ if(this.pokeArmed[k]!==false){ this.pokeArmed[k]=false; b.press(); } }
+      else if(!inside||this.loc.z>.03) this.pokeArmed[k]=true;
+    }
+    // ray against clickable entities
+    const objs=[]; document.querySelectorAll('.clickable').forEach(e=>{ if(e.object3D&&isShown(e)) objs.push(e.object3D); });
+    const hits=this.rc.intersectObjects(objs,true);
+    let el=null, I=null;
+    for(const x of hits){ let o=x.object; while(o&&!o.el) o=o.parent; if(o&&o.el&&o.el.classList.contains('clickable')){ el=o.el; I=x; break; } }
+    // walk up to the clickable owner
+    while(el&&!el.classList.contains('clickable')) el=el.parentEl;
+    this.lastI=I;
+    if(el!==this.hit){ if(this.hit) this.hit.emit('mouseleave',{cursorEl:this.el}); if(el) el.emit('mouseenter',{cursorEl:this.el,intersection:I}); this.hit=el; }
+    const len=I?I.distance:1.2;
+    const p=this.line.geometry.attributes.position; p.setXYZ(0,this.tip.x,this.tip.y,this.tip.z);
+    p.setXYZ(1,this.tip.x+this.dir.x*len,this.tip.y+this.dir.y*len,this.tip.z+this.dir.z*len); p.needsUpdate=true;
+    this.line.visible=true;
+    if(this.down&&this.down.dragTick) this.down.dragTick(this.rc.ray);
+  }
+});
+function rayOf(cursorEl){
+  if(!cursorEl) return null;
+  if(cursorEl.components['hand-ray']) return cursorEl.components['hand-ray'].rc.ray;
+  const r=cursorEl.components.raycaster; return r ? r.raycaster.ray : null;
+}
+
+/* ---------------- billboard labels ---------------- */
+AFRAME.registerComponent('billboard',{ tick(){ const c=this.el.sceneEl.camera; if(!c) return; const p=new THREE.Vector3(); c.getWorldPosition(p); this.el.object3D.lookAt(p); } });
+function tag(parent, text, pos){
+  return panel(parent,.11,.03,pos,(c,W,H)=>{ rr(c,2,2,W-4,H-4,H*.3); c.fillStyle='#1d1a17e6'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,text,W-14,Math.round(H*.55),700); c.fillText(text,W/2,H/2+1); },900);
+}
+
+/* =====================================================================
+   PLACEHOLDER MODELS
+   ===================================================================== */
+const BONE='#e6d7bd', BONE2='#d6c09c', DARK='#2a1a12', CART='#b9d3e6';
+
+builders.osteon = g => {
+  const ost=ent(g,{scale:'1.25 1.25 1.25',position:'0 .02 0'}); g.ost=ost;
+  part(ost,{primitive:'cylinder',radius:.016,height:.3,openEnded:true},{color:'#7a2e22',side:'double'},'0 0 0','Central (Haversian) canal','Runs lengthwise through the osteon and carries blood vessels and nerves.');
+  part(ost,{primitive:'cylinder',radius:.006,height:.3},{color:'#c0392b'},'0.004 0 0','Blood vessel in the central canal','Supplies the osteocytes through the canaliculi.');
+  part(ost,{primitive:'cylinder',radius:.009,height:.16,openEnded:true},{color:'#7a2e22',side:'double'},'0.09 0.08 0','Perforating (Volkmann) canal','Runs across the bone and links central canals to each other and to the periosteum.',{rotation:'0 0 90'});
+  g.lam=[];
+  [.03,.05,.07,.09,.115].forEach((r,i)=>{
+    g.lam.push(part(ost,{primitive:'cylinder',radius:r,height:.26,openEnded:true,segmentsRadial:48,thetaLength:300,thetaStart:-60},
+      {color:i%2?BONE2:BONE,opacity:.62,transparent:true,side:'double'},'0 0 0',
+      i===4?'Cement line (outer edge of the osteon)':`Concentric lamella ${i+1}`, i===4?'Marks the boundary of one osteon.':'A ring of bone matrix; collagen fibers turn direction in each layer.'));
+  });
+  const pts=[];
+  [.04,.06,.08,.10].forEach(r=>{ for(let a=0;a<7;a++){ for(const y of [-.08,0,.08]){
+    const th=(a/7)*Math.PI*2+(r*40)+y*8; const x=r*Math.cos(th), z=r*Math.sin(th);
+    part(ost,{primitive:'sphere',radius:1,segmentsWidth:10,segmentsHeight:8},{color:'#5b3a29'},`${x} ${y} ${z}`,'Lacuna with osteocyte','A small space between lamellae; each holds one osteocyte.',{scale:'.005 .004 .009',rotation:`0 ${-th*180/Math.PI} 0`});
+    pts.push(new THREE.Vector3(x,y,z), new THREE.Vector3(x*.72,y,z*.72), new THREE.Vector3(x,y,z), new THREE.Vector3(x*1.22,y,z*1.22));
+  }}});
+  const lines=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({color:0x6b4a35}));
+  ost.object3D.add(lines);
+  // growth plate view
+  const gp=ent(g,{visible:false,scale:'1.2 1.2 1.2',position:'0 -.02 0'}); g.gp=gp;
+  const W=.26, D=.12;
+  const zones=[
+    ['Epiphysis (spongy bone)','Bone at the end of the long bone, above the plate.', .07, BONE2],
+    ['Zone of reserve cartilage','Small, scattered chondrocytes that anchor the plate to the epiphysis.', .04, '#d7e6f0'],
+    ['Zone of proliferation','Chondrocytes divide and stack into columns. This is where new cells come from.', .06, '#bcd4e6'],
+    ['Zone of maturation and hypertrophy','Older chondrocytes enlarge; the columns get longer.', .05, '#a6c3da'],
+    ['Zone of calcified matrix','Matrix calcifies, chondrocytes die, and bone replaces the cartilage.', .035, '#c9b48e'],
+    ['Diaphysis (new bone and marrow cavity)','Bone added on this side makes the shaft longer.', .1, BONE]
+  ];
+  let y=.18; g.zones=[];
+  zones.forEach((z,i)=>{ y-=z[2]/2; const e=part(gp,{primitive:'box',width:W,height:z[2],depth:D},{color:z[3],opacity:i===0||i===5?1:.8,transparent:true},`0 ${y} 0`,z[0],z[1]); g.zones.push(e); y-=z[2]/2; });
+  // cells
+  const prolif=ent(gp,{}), hyper=ent(gp,{}); g.prolif=prolif; g.hyper=hyper;
+  for(let cx=-.1;cx<=.1;cx+=.04){
+    for(let k=0;k<6;k++) ent(prolif,{geometry:'primitive: sphere; radius: 1; segmentsWidth: 8; segmentsHeight: 6',material:'color: #5a7a96',position:`${cx} ${.03-.0105*k} ${D/2+.003}`,scale:'.012 .004 .004'});
+    for(let k=0;k<4;k++) ent(hyper,{geometry:'primitive: sphere; radius: 1; segmentsWidth: 8; segmentsHeight: 6',material:'color: #3f5d78',position:`${cx} ${-.025-.012*k} ${D/2+.004}`,scale:'.014 .0055 .005'});
+  }
+  for(let i=0;i<14;i++) ent(gp,{geometry:'primitive: sphere; radius: .005',material:'color: #6e8aa3',position:`${-.11+i*.017} ${.075+((i*7)%3)*.008} ${D/2+.003}`});
+  g.dia=g.zones[5];
+};
+tools.osteon = [
+  {k:'peel',label:'Peel lamellae', fn:g=>{ state.tools.peel=((state.tools.peel||0)+1)%6; showOsteon(g); g.ost.object3D.visible||toggleView(g,false); g.lam.forEach((l,i)=>setVis(l, i<5-state.tools.peel)); toast(state.tools.peel?`${state.tools.peel} outer layer(s) peeled`:'All lamellae back'); }},
+  {k:'lam',label:'Lamellae on/off', toggle:true, fn:(g,on)=>{ showOsteon(g); g.lam.forEach(l=>setVis(l,!on)); }},
+  {k:'gp',label:'Growth plate', toggle:true, fn:(g,on)=>toggleView(g,on)},
+  {k:'grow',label:'Animate growth', toggle:true, fn:(g,on)=>{ if(on) toggleView(g,true); anim.growth=on; if(!on) g.dia.object3D.scale.y=1, g.dia.object3D.position.y=g.dia.y0; }}
+];
+function showOsteon(g){ if(state.tools.gp){ state.tools.gp=false; toggleView(g,false); syncToolButtons(); } }
+function toggleView(g,gp){ state.tools.gp=gp; setVis(g.ost,!gp); setVis(g.gp,gp); if(!gp){ anim.growth=false; state.tools.grow=false; } if(g.dia.y0===undefined) g.dia.y0=g.dia.object3D.position.y; syncToolButtons(); note(gp?'Growth plate, epiphysis at top. Cells divide in the proliferative zone; bone is added on the diaphysis side.':'Osteon of compact bone. Use Peel lamellae to strip layers from the outside in.'); }
+
+const REAL={"carpals":{"center":[-0.26808,0.79504,0.12188],"size":[0.0846,0.132,0.0566],"marks":[],"urls":["/_blob/78c379cdebea050375a3dbad9b0aef21","models/wrist.glb"],"fit":0.34},"c1c2":{"center":[-0.00018,1.46911,0.07406],"size":[0.0843,0.0429,0.0538],"marks":[{"name":"Dens (odontoid process)","info":"Tooth-like peg of C2. The atlas turns around it: the \"no\" motion.","p":[0.00143,1.4893,0.08951],"g":"axis","approx":false},{"name":"Vertebral foramen of C1","info":"Large central opening; the spinal cord passes through.","p":[-0.001,1.4798,0.0779],"g":"atlas","approx":false},{"name":"Left transverse foramen of C1","info":"The vertebral artery passes through on its way to the brain.","p":[0.0278,1.4776,0.0838],"g":"atlas","approx":false},{"name":"Right transverse foramen of C1","info":"The vertebral artery passes through on its way to the brain.","p":[-0.0297,1.4798,0.0846],"g":"atlas","approx":false},{"name":"Anterior arch and tubercle of C1","info":"Front of the ring; its inner face meets the dens.","p":[3e-05,1.47779,0.10097],"g":"atlas","approx":false},{"name":"Posterior arch and tubercle of C1","info":"Back of the ring; a small tubercle instead of a spinous process.","p":[2e-05,1.47733,0.05319],"g":"atlas","approx":false},{"name":"Vertebral foramen of C2","info":"The spinal cord continues through C2.","p":[-0.0003,1.4645,0.0748],"g":"axis","approx":false},{"name":"Spinous process of C2","info":"Large and bifid (split): the first spinous process you can feel in the neck.","p":[-0.0027,1.4502,0.04716],"g":"axis","approx":false}],"pivot":[0.00143,1.4893,0.08951],"urls":["/_blob/b780dc21bdf5fc4c565cc475ea0f8c8c","models/c1c2.glb"],"fit":0.38},"skull":{"center":[-0.00065,1.53695,0.09642],"size":[0.144,0.2026,0.1972],"marks":[{"name":"Foramen magnum","info":"Largest opening of the skull: the medulla oblongata becomes the spinal cord here.","p":[-0.0009,1.4955,0.0713],"g":"occipital_bone","approx":false},{"name":"Left occipital condyle","info":"Rests on the atlas (C1): the nodding \"yes\" joint.","p":[0.0164,1.4886,0.0764],"g":"occipital_bone","approx":false},{"name":"Right occipital condyle","info":"Rests on the atlas (C1): the nodding \"yes\" joint.","p":[-0.0178,1.4885,0.076],"g":"occipital_bone","approx":false},{"name":"Left foramen ovale","info":"In the sphenoid: the mandibular nerve (V3) exits here.","p":[0.0222,1.51071,0.1106],"g":"sphenoid_bone","approx":false},{"name":"Right foramen ovale","info":"In the sphenoid: the mandibular nerve (V3) exits here.","p":[-0.0238,1.51069,0.1106],"g":"sphenoid_bone","approx":false},{"name":"Left carotid canal","info":"In the temporal bone: the internal carotid artery enters the skull.","p":[0.0251,1.50749,0.0933],"g":"left_temporal_bone","approx":false},{"name":"Right carotid canal","info":"In the temporal bone: the internal carotid artery enters the skull.","p":[-0.0289,1.50748,0.0953],"g":"right_temporal_bone","approx":false},{"name":"Left jugular foramen (approximate)","info":"Between the temporal and occipital bones: internal jugular vein and cranial nerves IX, X, XI. Not modeled as an open hole; position estimated.","p":[0.0315,1.49496,0.084],"g":"occipital_bone","approx":true},{"name":"Right jugular foramen (approximate)","info":"Between the temporal and occipital bones: internal jugular vein and cranial nerves IX, X, XI. Not modeled as an open hole; position estimated.","p":[-0.0335,1.49543,0.0845],"g":"occipital_bone","approx":true}],"paths":[{"p":[-0.0009,1.4955,0.0713],"r":0.009,"col":"#f2c94c","label":"Medulla oblongata / spinal cord","info":"Passes through the foramen magnum.","approx":false},{"p":[0.0222,1.51071,0.1106],"r":0.0022,"col":"#f2c94c","label":"Mandibular nerve (V3)","info":"Leaves the skull through the foramen ovale.","approx":false},{"p":[-0.0238,1.51069,0.1106],"r":0.0022,"col":"#f2c94c","label":"Mandibular nerve (V3)","info":"Leaves the skull through the foramen ovale.","approx":false},{"p":[0.0251,1.50749,0.0933],"r":0.003,"col":"#d63b3b","label":"Internal carotid artery","info":"Enters through the carotid canal to supply the brain.","approx":false},{"p":[-0.0289,1.50748,0.0953],"r":0.003,"col":"#d63b3b","label":"Internal carotid artery","info":"Enters through the carotid canal to supply the brain.","approx":false},{"p":[0.0315,1.49496,0.084],"r":0.0034,"col":"#3d6fd8","label":"Internal jugular vein","info":"Drains the brain through the jugular foramen (position approximate).","approx":true},{"p":[0.0275,1.49496,0.084],"r":0.0014,"col":"#f2c94c","label":"Cranial nerves IX, X, XI","info":"Glossopharyngeal, vagus and accessory nerves exit through the jugular foramen (position approximate).","approx":true},{"p":[-0.0335,1.49543,0.0845],"r":0.0034,"col":"#3d6fd8","label":"Internal jugular vein","info":"Drains the brain through the jugular foramen (position approximate).","approx":true},{"p":[-0.0295,1.49543,0.0845],"r":0.0014,"col":"#f2c94c","label":"Cranial nerves IX, X, XI","info":"Glossopharyngeal, vagus and accessory nerves exit through the jugular foramen (position approximate).","approx":true}],"urls":["/_blob/e10e5357b75293694605ea8f3e09df4b","models/skull.glb"],"fit":0.34}};
+
+const BONE_INFO={
+  right_scaphoid:'Proximal row, thumb side. The most commonly fractured carpal.',
+  right_lunate:'Proximal row, moon-shaped; meets the radius.',
+  right_triquetrum:'Proximal row, pyramid-shaped, on the little-finger side.',
+  right_pisiform:'Proximal row, pea-shaped; sits on the palm side of the triquetrum.',
+  right_trapezium:'Distal row, at the base of the thumb; forms the saddle joint.',
+  right_trapezoid:'Distal row, small wedge beside the trapezium.',
+  right_capitate:'Distal row, the largest carpal, in the center of the wrist.',
+  right_hamate:'Distal row; has a hook on its palm side.',
+  right_radius:'Distal end of the radius (thumb side); meets the scaphoid and lunate.',
+  right_ulna:'Distal end of the ulna (little-finger side); a fibrocartilage disc separates it from the carpals.',
+  right_metacarpal_1:'Metacarpal of the thumb.', right_metacarpal_2:'Metacarpal of the index finger.', right_metacarpal_3:'Metacarpal of the middle finger.',
+  right_metacarpal_4:'Metacarpal of the ring finger.', right_metacarpal_5:'Metacarpal of the little finger.',
+  atlas:'C1: a ring with no body. Its lateral masses carry the skull, and it turns around the dens of C2.',
+  axis:'C2: has the dens, the peg that the atlas pivots around.',
+  frontal_bone:'Cranial bone: the forehead and the roofs of the orbits.',
+  right_parietal_bone:'Cranial bone: forms the side and roof of the skull.', left_parietal_bone:'Cranial bone: forms the side and roof of the skull.',
+  right_temporal_bone:'Cranial bone: holds the ear canal, mastoid process and carotid canal.', left_temporal_bone:'Cranial bone: holds the ear canal, mastoid process and carotid canal.',
+  occipital_bone:'Cranial bone: the back and base of the skull; holds the foramen magnum.',
+  sphenoid_bone:'Cranial bone: the keystone of the cranial floor; it touches every other cranial bone.',
+  ethmoid_bone:'Cranial bone: between the orbits; forms part of the nasal cavity.',
+  right_maxilla:'Facial bone: upper jaw; holds the upper teeth and forms most of the hard palate.', left_maxilla:'Facial bone: upper jaw; holds the upper teeth and forms most of the hard palate.',
+  right_palatine_bone:'Facial bone: back part of the hard palate.', left_palatine_bone:'Facial bone: back part of the hard palate.',
+  right_zygomatic_bone:'Facial bone: the cheekbone.', left_zygomatic_bone:'Facial bone: the cheekbone.',
+  right_nasal_bone:'Facial bone: the bridge of the nose.', left_nasal_bone:'Facial bone: the bridge of the nose.',
+  vomer:'Facial bone: lower part of the nasal septum.',
+  mandible:'Facial bone: the lower jaw, the only movable bone of the skull.'
+};
+const CRANIAL=new Set(['frontal_bone','right_parietal_bone','left_parietal_bone','right_temporal_bone','left_temporal_bone','occipital_bone','sphenoid_bone','ethmoid_bone']);
+const PROX=new Set(['right_scaphoid','right_lunate','right_triquetrum','right_pisiform']);
+const DIST=new Set(['right_trapezium','right_trapezoid','right_capitate','right_hamate']);
+const BONE_COL='#e8d9c0';
+function prettyBone(n){
+  const mc=n.match(/metacarpal_(\d)/); if(mc) return `Right ${['','1st','2nd','3rd','4th','5th'][+mc[1]]} metacarpal`;
+  if(n==='atlas') return 'Atlas (C1)'; if(n==='axis') return 'Axis (C2)';
+  const s=n.replace(/_/g,' '); return s.charAt(0).toUpperCase()+s.slice(1);
+}
+function realBuild(g,key){
+  const D=REAL[key], s=D.fit/Math.max(...D.size), C=new THREE.Vector3(...D.center);
+  g.s=s; g.k=0; g.angle=0; g.lift=0;
+  let ui=0; const e=ent(g,{'gltf-model':`url(${D.urls[0]})`},'clickable');
+  e.dataset.click=''; e.key=key; e.groups={}; e.pins=[]; e.tags=[]; g.e=e;
+  const toE=v=>new THREE.Vector3(...v).sub(C).multiplyScalar(s);
+  e.addEventListener('model-loaded',ev=>{
+    if(ev.target!==e||e.ready) return;
+    const o=e.getObject3D('mesh'); e.o=o;
+    o.scale.setScalar(s); o.position.set(-C.x*s,-C.y*s,-C.z*s);
+    const meshes=[]; o.traverse(m=>{ if(m.isMesh) meshes.push(m); });
+    meshes.forEach(m=>{
+      m.geometry.computeVertexNormals();
+      const node=m.name||(m.parent&&m.parent.name)||'bone';
+      m.material=new THREE.MeshStandardMaterial({color:BONE_COL,roughness:.75,metalness:0});
+      m.userData.lab={label:prettyBone(node),info:BONE_INFO[node]||'',grp:node};
+      m.userData.base=m.position.clone(); m.userData.node=node;
+      const b=new THREE.Box3(); m.geometry.computeBoundingBox(); b.copy(m.geometry.boundingBox).translate(m.position);
+      const c=b.getCenter(new THREE.Vector3()), d=c.clone().sub(C);
+      let k=.035;
+      if(key==='carpals') k=(PROX.has(node)||DIST.has(node))?.03:.012;
+      if(key==='skull'){ k=.045; if(node==='mandible') d.y-=.05; }
+      e.groups[node]={meshes:[m],center:c,dir:(d.lengthSq()?d.normalize():new THREE.Vector3(0,1,0)).multiplyScalar(k)};
+      // name tag per bone
+      const t=tag(e,prettyBone(node),'0 0 0'); t.setAttribute('billboard',''); t.setAttribute('scale','.62 .62 .62'); t.object3D.visible=false;
+      t.node=node; t.base=toE(c.toArray()); t.object3D.position.copy(t.base).add(new THREE.Vector3(0,.02,0)); e.tags.push(t);
+    });
+    if(key==='c1c2'){
+      const at=meshes.find(m=>m.userData.node==='atlas');
+      const pv=new THREE.Object3D(); pv.position.set(...D.pivot); o.add(pv); o.updateMatrixWorld(true); pv.attach(at); g.pivot=pv; g.pivotBase=pv.position.clone();
+      e.groups.atlas.dir.set(0,0,0); e.groups.axis.dir.set(0,0,0);
+    }
+    // landmark pins
+    (D.marks||[]).forEach((L,i)=>{
+      const pos=toE(L.p);
+      const p=part(e,{primitive:'sphere',radius:.0065,segmentsWidth:12,segmentsHeight:8},{color:L.approx?'#f2c94c':'#e2552d',emissive:L.approx?'#f2c94c':'#e2552d',emissiveIntensity:.35},`${pos.x} ${pos.y} ${pos.z}`,L.name,L.info);
+      p.base=pos.clone(); p.grp=L.g;
+      const t=tag(e,L.name,`${pos.x} ${pos.y+.028} ${pos.z}`); t.setAttribute('billboard',''); t.setAttribute('scale','.62 .62 .62'); t.object3D.visible=false; p.tagEl=t;
+      e.pins.push(p);
+    });
+    // nerve and vessel pathways (skull)
+    e.paths=[];
+    (D.paths||[]).forEach(P=>{
+      const m=new THREE.Mesh(new THREE.CylinderGeometry(P.r,P.r,.05,14),new THREE.MeshStandardMaterial({color:P.col,emissive:P.col,emissiveIntensity:.25,transparent:true,opacity:.92}));
+      m.position.set(P.p[0],P.p[1]-.008,P.p[2]); m.visible=false; m.raycast=NORAY;
+      m.userData.lab={label:P.label+(P.approx?' (approximate)':''),info:P.info,grp:'path:'+P.label+P.p.join()};
+      e.groups[m.userData.lab.grp]={meshes:[m],center:m.position.clone(),dir:new THREE.Vector3()}; m.userData.base=m.position.clone();
+      o.add(m); e.paths.push(m);
+    });
+    e.ready=true;
+    setTimeout(()=>{ e.pins.forEach(p=>{ setRay(p.object3D,false); setRay(p.tagEl.object3D,false); }); e.tags.forEach(t=>setRay(t.object3D,false)); if(key==='c1c2'){ e.pins.filter(p=>p.grp==='atlas').forEach(p=>{ g.pivot.attach(p.object3D); g.pivot.attach(p.tagEl.object3D); }); const ta=e.tags.find(t=>t.node==='atlas'); if(ta) g.pivot.attach(ta.object3D); } },0);
+    if(groups[key]===g&&MODULES[state.module].id===key){ realReset(g); if(!glbEls[state.module]){ g.removeAttribute('grabbable'); g.removeAttribute('obb-collider'); g.setAttribute('grabbable',''); } }
+    refreshRays();
+  });
+  e.addEventListener('model-error',ev=>{ if(ev.target!==e) return; if(++ui<D.urls.length) e.setAttribute('gltf-model',`url(${D.urls[ui]})`); else toast('Could not load the model for this module'); });
+  e.addEventListener('click',ev=>{ const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; if(obj&&obj.userData.lab) pbPin(e,obj); });
+  if(key==='c1c2') e.addEventListener('mousedown',ev=>{
+    const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object;
+    if(!obj||!g.pivot||obj.userData.node!=='atlas') return;
+    const ray=rayOf(ev.detail.cursorEl); if(!ray) return;
+    const cam=$('cam'); cam.setAttribute('look-controls','enabled',false);
+    const pv=new THREE.Vector3(); g.pivot.getWorldPosition(pv);
+    const nrm=new THREE.Vector3(0,1,0).applyQuaternion(g.pivot.parent.getWorldQuaternion(new THREE.Quaternion()));
+    const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(nrm,pv), hit=new THREE.Vector3();
+    const ang=r=>{ if(!r.intersectPlane(plane,hit)) return null; const loc=g.pivot.parent.worldToLocal(hit.clone()).sub(g.pivot.position); return Math.atan2(loc.x,loc.z)*180/Math.PI; };
+    const a0=ang(ray), s0=g.angle, src=ev.detail.cursorEl;
+    const move=r=>{ const a=ang(r); if(a===null||a0===null) return; let d=a-a0; if(d>180)d-=360; if(d<-180)d+=360; setAtlas(g,s0+d*.6); };
+    e.dragTick=move;
+    const iv=setInterval(()=>{ if(src&&src.components&&!src.components['hand-ray']){ const r=rayOf(src); r&&move(r); } },16);
+    const stop=()=>{ e.dragTick=null; cam.setAttribute('look-controls','enabled',true); clearInterval(iv); scene.removeEventListener('mouseup',stop); window.removeEventListener('mouseup',stop); };
+    scene.addEventListener('mouseup',stop); window.addEventListener('mouseup',stop);
+  });
+}
+function realExplode(g,on){
+  const e=g.e; if(!e||!e.ready) return;
+  const from=g.k, to=on?1:0;
+  tween(1100,p=>{ g.k=from+(to-from)*ease(p);
+    for(const n in e.groups){ const G=e.groups[n]; G.meshes.forEach(m=>{ if(m.userData.base) m.position.copy(m.userData.base).addScaledVector(G.dir,g.k); }); }
+    e.tags.forEach(t=>{ const G=e.groups[t.node]; if(!G) return; t.object3D.position.copy(t.base).add(new THREE.Vector3(0,.02,0)).addScaledVector(G.dir,g.k*g.s); });
+    e.pins.forEach(p=>{ const G=e.groups[p.grp]; if(!G||g.pivot) return; const v=p.base.clone().addScaledVector(G.dir,g.k*g.s); p.object3D.position.copy(v); p.tagEl.object3D.position.set(v.x,v.y+.028,v.z); });
+    e.paths.forEach(m=>m.visible=m.visible&&g.k<.05);
+  });
+}
+function realColor(g,mode){
+  const e=g.e; if(!e||!e.ready) return;
+  for(const n in e.groups){ if(n.startsWith('path:')) continue; e.groups[n].meshes.forEach(m=>{
+    let c=BONE_COL;
+    if(mode==='cf') c=CRANIAL.has(n)?'#e9b949':'#7fb8d8';
+    if(mode==='rows') c=PROX.has(n)?'#f0a46b':DIST.has(n)?'#7fb8d8':BONE_COL;
+    m.material.color.set(c);
+  }); }
+}
+function realPins(g,on){ const e=g.e; if(!e||!e.ready) return; e.pins.forEach(p=>{ setVis(p,on); setRay(p.object3D,on); p.tagEl.object3D.visible=on&&!!state.tools.tags; }); }
+function realTags(g,on){ const e=g.e; if(!e||!e.ready) return; e.tags.forEach(t=>t.object3D.visible=on&&!state.tools.pins); e.pins.forEach(p=>p.tagEl.object3D.visible=on&&!!state.tools.pins); }
+function realPaths(g,on){ const e=g.e; if(!e||!e.ready) return; if(on&&g.k) { state.tools.explode=false; realExplode(g,false); } e.paths.forEach(m=>{ m.visible=on; m.raycast=on?THREE.Mesh.prototype.raycast:NORAY; }); anim.flow=on; }
+function realReset(g){
+  const e=g.e; if(!e||!e.ready) return;
+  const id=e.key;
+  state.tools={}; if(g.k){ g.k=0; realExplode(g,false); }
+  realColor(g,null); realPins(g,false); realTags(g,false); if(e.paths) realPaths(g,false);
+  e.object3D.rotation.set(id==='c1c2'?.6:0,0,0);
+  if(g.pivot){ setAtlas(g,0); g.pivot.position.copy(g.pivotBase); g.lift=0; }
+  note({skull:'Real skull, anterior view. Point at a bone to name it; Explode separates all 18 bones.',c1c2:'Real atlas and axis. Drag the atlas sideways to turn it on the dens, or use the turn buttons.',carpals:'Real right wrist, palm toward you: the thumb side is on your left. Point at a bone to name it.'}[id]);
+  syncToolButtons();
+}
+function setAtlas(g,a){
+  g.angle=Math.max(-60,Math.min(60,a));
+  if(g.pivot) g.pivot.rotation.y=g.angle*Math.PI/180;
+  const v=Math.round(Math.abs(g.angle)), side=g.angle>0?'to its left':g.angle<0?'to its right':'';
+  note(`C1 turned ${v}° ${side}. Typical range is about 40–45° each way${v>45?'. This is past the normal range.':'.'}`);
+}
+function animAtlas(g,to){ const from=g.angle; tween(700,p=>setAtlas(g,from+(to-from)*ease(p))); }
+function liftAtlas(g,on){ if(!g.pivot) return; const y0=g.pivot.position.y, y1=g.pivotBase.y+(on?.022:0); tween(700,p=>{ g.pivot.position.y=y0+(y1-y0)*ease(p); }); note(on?'Atlas lifted off the axis: you can see the dens it pivots around.':'Atlas back in place on the axis.'); }
+function inferiorView(g,on){ const e=g.e; if(!e) return; const r=e.object3D.rotation, x0=r.x, x1=on?-Math.PI/2:0; tween(800,p=>{ r.x=x0+(x1-x0)*ease(p); }); note(on?'Inferior view: front of the skull at the top. Landmarks and Trace pathways work best here.':'Anterior view.'); }
+const PINS_TOOL={k:'pins',label:'Landmarks',toggle:true,fn:(g,on)=>{ realPins(g,on); realTags(g,!!state.tools.tags); }};
+const TAGS_TOOL={k:'tags',label:'Name tags',toggle:true,fn:(g,on)=>realTags(g,on)};
+builders.skull=g=>realBuild(g,'skull');
+builders.c1c2=g=>realBuild(g,'c1c2');
+builders.carpals=g=>realBuild(g,'carpals');
+tools.skull=[
+  {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ if(on&&state.tools.paths){ state.tools.paths=false; realPaths(g,false); } realExplode(g,on); note(on?'Exploded skull: 8 cranial and 10 facial bones shown here. Use Cranial / facial to color them.':'Assembled.'); }},
+  {k:'cf',label:'Cranial / facial',toggle:true,fn:(g,on)=>{ realColor(g,on?'cf':null); if(on) note('Gold = cranial bones (8). Blue = facial bones (this model has 10 of the 14).'); }},
+  {k:'inf',label:'Inferior view',toggle:true,fn:(g,on)=>inferiorView(g,on)},
+  PINS_TOOL, TAGS_TOOL,
+  {k:'paths',label:'Trace pathways',toggle:true,fn:(g,on)=>{ realPaths(g,on); if(on) note('Yellow = nerves, red = arteries, blue = veins. Jugular foramen pathways are placed approximately.'); }}
+];
+tools.c1c2=[
+  {k:'l',label:'Turn left 40°',fn:g=>animAtlas(g,40)},
+  {k:'r',label:'Turn right 40°',fn:g=>animAtlas(g,-40)},
+  {k:'shake',label:'Shake "no"',toggle:true,fn:(g,on)=>{ anim.shake=on; anim.t=0; if(!on) animAtlas(g,0); }},
+  {k:'c',label:'Center',fn:g=>{ anim.shake=false; state.tools.shake=false; animAtlas(g,0); }},
+  {k:'lift',label:'Lift atlas',toggle:true,fn:(g,on)=>liftAtlas(g,on)},
+  PINS_TOOL, TAGS_TOOL
+];
+tools.carpals=[
+  {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ realExplode(g,on); note(on?'Carpals floating free. Proximal row: Sally Left The Party; distal row: To Take Cathy Home.':'Assembled right wrist.'); }},
+  {k:'rows',label:'Color rows',toggle:true,fn:(g,on)=>{ realColor(g,on?'rows':null); if(on) note('Orange = proximal row (meets the radius). Blue = distal row (meets the metacarpals).'); }},
+  TAGS_TOOL,
+  {k:'only',label:'Carpals only',toggle:true,fn:(g,on)=>{ const e=g.e; if(!e||!e.ready) return; for(const n in e.groups){ if(PROX.has(n)||DIST.has(n)) continue; e.groups[n].meshes.forEach(m=>{ m.visible=!on; m.raycast=on?NORAY:THREE.Mesh.prototype.raycast; }); } e.tags.forEach(t=>{ if(!PROX.has(t.node)&&!DIST.has(t.node)) t.object3D.visible=!on&&!!state.tools.tags; }); }}
+];
+
+const PELVIS={"female":{"urls":["/_blob/e522d6172311159d8e884bec6e67301f","models/pelvis-female.glb"],"center":[-0.0086,0.0589,-0.0911],"arch":{"apex":[-0.0084,-0.0185,-0.0387],"arms":[[0.0667,-0.0585,-0.0387],[-0.0765,-0.0585,-0.0387]],"deg":122},"marks":[{"name":"Left acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[0.0968,0.0328,-0.0741],"g":"ilium_L"},{"name":"Left obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[0.0416,-0.0032,-0.0606],"g":"pubis_L"},{"name":"Left iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[0.111,0.164,-0.0941],"g":"ilium_L"},{"name":"Left anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[0.1196,0.0925,0.0003],"g":"ilium_L"},{"name":"Left ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[0.0504,-0.0454,-0.0914],"g":"ischium_L"},{"name":"Left sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[0.0436,0.0933,-0.1343],"g":"sacrum"},{"name":"Right acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[-0.1136,0.0322,-0.0738],"g":"ilium_R"},{"name":"Right obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[-0.0599,-0.0037,-0.0604],"g":"pubis_R"},{"name":"Right iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[-0.1188,0.1647,-0.0979],"g":"ilium_R"},{"name":"Right anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[-0.1459,0.0957,-0.0059],"g":"ilium_R"},{"name":"Right ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[-0.0663,-0.0468,-0.0928],"g":"ischium_R"},{"name":"Right sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[-0.0617,0.0996,-0.1258],"g":"sacrum"},{"name":"Pubic symphysis","info":"Fibrocartilage pad joining the two pubic bones at the front.","p":[-0.0085,-0.0076,-0.0348],"g":"pubis_L"},{"name":"Sacral promontory","info":"Front edge of the top of the sacrum; the back of the pelvic brim.","p":[-0.0314,0.1167,-0.0778],"g":"sacrum"},{"name":"Pelvic inlet","info":"The opening ringed by the pelvic brim, from the promontory to the top of the symphysis.","p":[-0.0199,0.0585,-0.0544],"g":"none"}]},"male":{"urls":["/_blob/25422b3145f7fe76579d055dda2af0b2","models/pelvis-male.glb"],"center":[0.0053,0.0746,-0.0323],"arch":{"apex":[0.0036,-0.0047,0.0126],"arms":[[0.0526,-0.0447,0.0126],[-0.0462,-0.0447,0.0126]],"deg":102},"marks":[{"name":"Left acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[0.1025,0.0546,-0.0137],"g":"ilium_L"},{"name":"Left obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[0.0417,0.0065,-0.0049],"g":"pubis_L"},{"name":"Left iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[0.0996,0.1838,-0.0363],"g":"ilium_L"},{"name":"Left anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[0.1314,0.1102,0.0457],"g":"ilium_L"},{"name":"Left ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[0.0492,-0.0347,-0.0442],"g":"ischium_L"},{"name":"Left sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[0.0547,0.106,-0.0592],"g":"sacrum"},{"name":"Right acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[-0.092,0.0437,-0.0191],"g":"ilium_R"},{"name":"Right obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[-0.0367,0.0072,-0.0053],"g":"pubis_R"},{"name":"Right iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[-0.087,0.1819,-0.0335],"g":"ilium_R"},{"name":"Right anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[-0.1162,0.1053,0.0541],"g":"ilium_R"},{"name":"Right ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[-0.0458,-0.0332,-0.0423],"g":"ischium_R"},{"name":"Right sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[-0.0442,0.1036,-0.0591],"g":"sacrum"},{"name":"Pubic symphysis","info":"Fibrocartilage pad joining the two pubic bones at the front.","p":[0.0031,0.0085,0.0288],"g":"pubis_L"},{"name":"Sacral promontory","info":"Front edge of the top of the sacrum; the back of the pelvic brim.","p":[-0.007,0.1363,-0.0031],"g":"sacrum"},{"name":"Pelvic inlet","info":"The opening ringed by the pelvic brim, from the promontory to the top of the symphysis.","p":[-0.0007,0.0779,0.0187],"g":"none"}]}};
+
+const PB_INFO={
+  ilium:'Largest of the three hip bone parts: the upper flare, topped by the iliac crest.',
+  ischium:'Lower back part of the hip bone; includes the ischial tuberosity you sit on.',
+  pubis:'Front part of the hip bone; the two pubic bones meet at the pubic symphysis.',
+  sacrum:'Five fused vertebrae; joins both hip bones at the sacroiliac joints.',
+  coccyx:'Tailbone: three to five small fused vertebrae below the sacrum.'
+};
+const PB_COL={compact:'#e8d9c0', spongy:'#c9826f'};
+const PB_SCALE=1.45;
+const NORAY=()=>{};
+function setRay(obj,on){ obj.traverse(m=>{ if(m.isMesh||m.isLine) m.raycast=on?(m.isLine?THREE.Line.prototype.raycast:THREE.Mesh.prototype.raycast):NORAY; }); }
+function pbLabel(u){
+  const side=u.side==='L'?'Left ':u.side==='R'?'Right ':'';
+  const bone=u.bone==='sacrum'?'Sacrum':u.bone==='coccyx'?'Coccyx':side+u.bone;
+  return bone.charAt(0).toUpperCase()+bone.slice(1)+(u.layer?` (${u.layer==='spongy'?'spongy bone':'compact bone'})`:'');
+}
+function pbInfo(u){ return PB_INFO[u.bone]+(u.layer==='spongy'?' Inner spongy (trabecular) bone.':u.layer==='compact'?' Outer compact bone.':''); }
+
+builders.pelvis = g => {
+  g.models={}; g.mode='female'; g.k=0;
+  for(const key of ['female','male']) g.models[key]=realPelvis(g,key);
+};
+function realPelvis(g,key){
+  const D=PELVIS[key], s=PB_SCALE;
+  let ui=0; const e=ent(g,{'gltf-model':`url(${D.urls[0]})`},'clickable');
+  e.dataset.click=''; e.dataset.pelvis=key; e.groups={}; e.pins=[]; e.key=key;
+  e.addEventListener('model-loaded',ev=>{
+    if(ev.target!==e||e.ready) return;
+    const o=e.getObject3D('mesh'); e.o=o;
+    o.scale.setScalar(s); o.position.set(-D.center[0]*s,-D.center[1]*s,-D.center[2]*s);
+    const C=new THREE.Vector3(...D.center);
+    o.traverse(m=>{
+      if(!m.isMesh) return;
+      const mm=m.name.match(/(sacrum|coccyx|ilium|ischium|pubis)(?:_(compact|spongy)_bone_(L|R))?/);
+      if(!mm) return;
+      const u={bone:mm[1],layer:mm[2]||(mm[1]==='sacrum'||mm[1]==='coccyx'?null:null),side:mm[3]||null};
+      u.grp=u.bone+(u.side?'_'+u.side:'');
+      m.material=new THREE.MeshStandardMaterial({color:u.layer==='spongy'?PB_COL.spongy:PB_COL.compact,roughness:.78,metalness:0});
+      m.userData.pb=u; m.userData.base=m.position.clone();
+      (e.groups[u.grp]=e.groups[u.grp]||{meshes:[]}).meshes.push(m);
+    });
+    for(const k in e.groups){
+      const b=new THREE.Box3(); e.groups[k].meshes.forEach(m=>{ m.geometry.computeBoundingBox(); b.union(m.geometry.boundingBox.clone().translate(m.position)); });
+      const c=b.getCenter(new THREE.Vector3()), d=c.clone().sub(C); d.y*=.6;
+      if(k==='sacrum') d.set(0,.4,-1); if(k==='coccyx') d.set(0,-.6,-1);
+      e.groups[k].dir=d.normalize().multiplyScalar(k.startsWith('ilium')?.075:.06);
+    }
+    // landmark pins
+    D.marks.forEach((L,i)=>{
+      const pos=new THREE.Vector3(...L.p).sub(C).multiplyScalar(s);
+      const p=part(e,{primitive:'sphere',radius:.0075,segmentsWidth:12,segmentsHeight:8},{color:'#e2552d',emissive:'#e2552d',emissiveIntensity:.35},`${pos.x} ${pos.y} ${pos.z}`,L.name,L.info);
+      p.base=pos.clone(); p.grp=L.g; p.num=i+1;
+      const t=tag(e,`${i+1}  ${L.name}`,`${pos.x} ${pos.y+.03} ${pos.z}`); t.setAttribute('billboard',''); t.setAttribute('scale','.62 .62 .62'); t.object3D.visible=false; p.tagEl=t;
+      e.pins.push(p);
+    });
+    // pubic arch lines
+    const a=D.arch, P=v=>new THREE.Vector3(...v);
+    const pts=[P(a.arms[0]),P(a.apex),P(a.arms[1])];
+    const col=key==='female'?0xff7a2e:0x3d7bff;
+    e.arch=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:col,depthTest:false}));
+    e.arch.renderOrder=10; e.arch.visible=false; e.arch.raycast=NORAY; o.add(e.arch);
+    const ap=P(a.apex).sub(C).multiplyScalar(s);
+    e.archTag=panel(e,.2,.034,`${ap.x} ${ap.y-(key==='female'?.075:.115)} ${ap.z+.06}`,(c,W,H)=>{ rr(c,2,2,W-4,H-4,12); c.fillStyle=key==='female'?'#c0561fee':'#2f5fa8ee'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; const t=key==='female'?'Female arch: wider':'Male arch: narrower'; fitText(c,t,W-20,Math.round(H*.56),700); c.fillText(t,W/2,H/2+1); },1200);
+    e.archTag.setAttribute('billboard',''); e.archTag.object3D.visible=false;
+    e.ready=true;
+    setTimeout(()=>{ e.pins.forEach(p=>{ setRay(p.object3D,false); setRay(p.tagEl.object3D,false); }); setRay(e.archTag.object3D,false); },0);
+    if(groups.pelvis===g){ pelvisReset(g); if(state.module===4&&!glbEls[4]){ g.removeAttribute('grabbable'); g.removeAttribute('obb-collider'); g.setAttribute('grabbable',''); } }
+    refreshRays();
+  });
+  e.addEventListener('model-error',ev=>{ if(ev.target!==e) return; if(++ui<D.urls.length) e.setAttribute('gltf-model',`url(${D.urls[ui]})`); else toast(`Could not load the ${key} pelvis model`); });
+  e.addEventListener('click',ev=>{
+    const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object;
+    if(!obj||!obj.userData.pb) return;
+    pbPin(e,obj);
+  });
+  return e;
+}
+let pbHover=null, pbPinned=null;
+function pbGlow(e,grp,hex){ if(!e||!e.groups||!e.groups[grp]) return; e.groups[grp].meshes.forEach(m=>m.material.emissive.setHex(hex)); }
+function labOf(e,obj){ const u=obj.userData.pb; if(u) return {label:pbLabel(u)+` · ${e.key}`,info:pbInfo(u),grp:u.grp}; return obj.userData.lab||null; }
+function pbPin(e,obj){
+  const L=labOf(e,obj); if(!L) return;
+  if(pbPinned&&pbPinned.e===e&&pbPinned.grp===L.grp){ pbGlow(e,L.grp,0); pbPinned=null; state.pinned=null; showInfo(null); return; }
+  clearPin();
+  pbPinned={e,grp:L.grp}; state.pinned=L.label; pbGlow(e,L.grp,0x9a4a00); showInfo(L.label,L.info,true);
+}
+function pbHoverTick(){
+  const g=groups[MODULES[state.module].id]; if(!g) return;
+  const els=(g.models?Object.values(g.models):g.e?[g.e]:[]).filter(e=>e.ready&&isShown(e)); if(!els.length) return;
+  let hit=null;
+  const srcs=[scene.components.raycaster, ...[...document.querySelectorAll('[laser-controls]')].map(x=>x.components.raycaster)];
+  for(const r of srcs){ if(!r) continue; for(const e of els){ const I=r.getIntersection&&r.getIntersection(e); if(I&&(I.object.userData.pb||I.object.userData.lab)){ hit={e,obj:I.object}; break; } } if(hit) break; }
+  if(!hit) document.querySelectorAll('[hand-ray]').forEach(h=>{ const c=h.components['hand-ray']; if(!hit&&c&&c.lastI&&(c.lastI.object.userData.pb||c.lastI.object.userData.lab)){ const e=els.find(x=>x===c.hit); if(e) hit={e,obj:c.lastI.object}; } });
+  const HL=hit?labOf(hit.e,hit.obj):null;
+  const key=hit?hit.e.key+HL.grp:null;
+  if(key===(pbHover&&pbHover.key)) return;
+  if(pbHover&&!(pbPinned&&pbPinned.e===pbHover.e&&pbPinned.grp===pbHover.grp)) pbGlow(pbHover.e,pbHover.grp,0);
+  pbHover=hit?{e:hit.e,grp:HL.grp,key}:null;
+  if(pbHover&&!(pbPinned&&pbPinned.e===pbHover.e&&pbPinned.grp===pbHover.grp)) pbGlow(pbHover.e,pbHover.grp,0x5a3a10);
+  if(!pinnedEl&&!pbPinned) showInfo(hit?HL.label:null, hit?HL.info:'');
+}
+function pbEach(g,fn){ Object.values(g.models).forEach(e=>{ if(e.ready) fn(e); }); }
+function pbExplode(g,on){
+  const from=g.k, to=on?1:0;
+  tween(1100,p=>{ g.k=from+(to-from)*ease(p); pbEach(g,e=>{
+    for(const k in e.groups){ const d=e.groups[k].dir; e.groups[k].meshes.forEach(m=>m.position.copy(m.userData.base).addScaledVector(d,g.k)); }
+    e.pins.forEach(p=>{ const d=e.groups[p.grp]?e.groups[p.grp].dir:null; const v=p.base.clone(); if(d) v.addScaledVector(d,g.k*PB_SCALE); p.object3D.position.copy(v); p.tagEl.object3D.position.set(v.x,v.y+.03,v.z); });
+  }); });
+  note(on?'Exploded: in an adult the ilium, ischium and pubis are fused into one hip bone. They meet at the acetabulum.':'Assembled. Point at a bone to name it, or use Explode.');
+}
+function pbStyle(g){
+  const ov=g.mode==='overlay';
+  pbEach(g,e=>{ for(const k in e.groups) e.groups[k].meshes.forEach(m=>{
+    const u=m.userData.pb, M=m.material;
+    M.color.set(ov?(e.key==='female'?'#f0a46b':'#6b9ff0'):(u.layer==='spongy'?PB_COL.spongy:PB_COL.compact));
+    M.transparent=ov; M.opacity=ov?.5:1; M.depthWrite=!ov;
+    m.visible=!(state.tools.peel&&u.layer==='compact');
+    m.raycast=m.visible?THREE.Mesh.prototype.raycast:NORAY;
+  }); });
+}
+function pbShow(g,mode){
+  g.mode=mode; clearPin();
+  setVis(g.models.female, mode!=='male'); setVis(g.models.male, mode!=='female');
+  pbStyle(g); pbPins(g,!!state.tools.pins); pbArch(g,!!state.tools.arch);
+  const msg={female:'Female pelvis (Visible Human): wider, rounder inlet and a wider pubic arch.',male:'Male pelvis (Visible Human): taller, narrower, heart-shaped inlet and a narrower pubic arch.',overlay:'Overlay: orange = female, blue = male. Both are centered; compare the inlets and the arches.'}[mode];
+  note(msg);
+}
+function pbPins(g,on){ pbEach(g,e=>{ const vis=isShown(e)||e.object3D.visible; e.pins.forEach(p=>{ setVis(p,on&&e.object3D.visible); setRay(p.object3D,on&&e.object3D.visible); p.tagEl.object3D.visible=on&&!!state.tools.tags&&e.object3D.visible; }); }); }
+function pbArch(g,on){ pbEach(g,e=>{ e.arch.visible=on&&e.object3D.visible; e.archTag.object3D.visible=on&&e.object3D.visible; }); }
+function pelvisReset(g){
+  if(!g.models) return;
+  state.tools.peel=false; state.tools.pins=false; state.tools.tags=false; state.tools.arch=false; state.tools.explode=false;
+  if(g.k){ g.k=0; pbExplode(g,false); }
+  pbShow(g,'female'); syncToolButtons();
+}
+tools.pelvis = [
+  {k:'fem',label:'Female', fn:g=>pbShow(g,'female')},
+  {k:'male',label:'Male', fn:g=>pbShow(g,'male')},
+  {k:'ov',label:'Overlay', fn:g=>pbShow(g,'overlay')},
+  {k:'explode',label:'Explode', toggle:true, fn:(g,on)=>pbExplode(g,on)},
+  {k:'peel',label:'Peel compact', toggle:true, fn:(g,on)=>{ pbStyle(g); note(on?'Compact bone hidden: you are looking at the spongy (trabecular) bone inside.':'Compact bone back on.'); }},
+  {k:'pins',label:'Landmarks', toggle:true, fn:(g,on)=>{ pbPins(g,on); if(on) note('Landmarks pinned. Point at a pin to name it; Name tags shows them all.'); }},
+  {k:'tags',label:'Name tags', toggle:true, fn:(g,on)=>{ if(on&&!state.tools.pins){ state.tools.pins=true; } pbPins(g,state.tools.pins); }},
+  {k:'arch',label:'Pubic arch', toggle:true, fn:(g,on)=>{ pbArch(g,on); if(on) note('Pubic arch traced on each model. On these two pelvises the female arch is about 20° wider than the male.'); }}
+];
+
+/* =====================================================================
+   DASHBOARD LAYOUT
+   ===================================================================== */
+const VIEW = [
+  {label:'⟲ Turn', fn:()=>rotHolder(0,-30)},
+  {label:'⟳ Turn', fn:()=>rotHolder(0,30)},
+  {label:'Tilt', fn:()=>rotHolder(25,0)},
+  {label:'Bigger', fn:()=>scaleHolder(1.25)},
+  {label:'Smaller', fn:()=>scaleHolder(.8)},
+  {label:'Spin', toggle:true, fn:on=>{ anim.spin=on; }},
+  {label:'Reset', fn:()=>resetHolder()},
+  {label:'Place here', fn:()=>placeHere()}
+];
+function rotHolder(x,y){ const r=holder.object3D.rotation, x0=r.x, y0=r.y; tween(400,p=>{ r.x=x0+(x*Math.PI/180)*ease(p); r.y=y0+(y*Math.PI/180)*ease(p); }); }
+function scaleHolder(f){ const s=holder.object3D.scale.x, t=Math.max(.3,Math.min(4,s*f)); tween(300,p=>holder.object3D.scale.setScalar(s+(t-s)*ease(p))); }
+function resetHolder(){ const H=holder.object3D; stage.object3D.attach(H); H.position.set(.45,1.32,.05); H.rotation.set(0,-.3,0); H.scale.setScalar(1); anim.spin=false; syncViewButtons(); }
+function placeHere(){
+  const cam=scene.camera, p=new THREE.Vector3(), q=new THREE.Quaternion(); cam.getWorldPosition(p); cam.getWorldQuaternion(q);
+  const f=new THREE.Vector3(0,0,-1).applyQuaternion(q); f.y=0; f.normalize();
+  const pos=new THREE.Vector3(p.x+f.x*1.05, p.y-1.55, p.z+f.z*1.05);
+  const yaw=Math.atan2(-f.x,-f.z);
+  const S=stage.object3D; S.position.copy(pos); S.rotation.set(0,yaw,0);
+  const a=stage.components.anchored;
+  if(scene.is('ar-mode')||scene.is('vr-mode')){ try{ a&&a.createAnchor(pos,new THREE.Quaternion().setFromEuler(S.rotation)).then(()=>toast('Placed and anchored to the room')).catch(()=>toast('Placed (anchors not available)')); }catch(e){ toast('Placed'); } }
+  else toast('Display moved in front of you');
+}
+
+let modBtns3D=[], toolBtns3D=[], viewBtns3D=[];
+function buildDashboard(){
+  // phase menu
+  menuRoot=ent(stage,{position:'0 1.45 0'});
+  panel(menuRoot,.9,.2,'0 .2 0',(c,W,H)=>{ c.fillStyle='#fff'; c.textAlign='center'; c.font='800 92px system-ui, sans-serif'; c.fillText('Skeleton lecture',W/2,H*.5); c.font='500 46px system-ui, sans-serif'; c.fillStyle='#e8dccb'; c.fillText('Choose a mode',W/2,H*.85); },800);
+  button(menuRoot,{label:'Instructor teaching',w:.36,h:.1,pos:'-.2 0 0',onClick:()=>setPhase('teach')});
+  button(menuRoot,{label:'Student escape room',w:.36,h:.1,pos:'.2 0 0',onClick:()=>toast('Student escape room is Phase 2, built next')});
+  button(menuRoot,{label:'Credits',w:.18,h:.07,pos:'0 -.13 0',onClick:()=>showCredits(true)});
+  // teaching root
+  teachRoot=ent(stage,{}); teachRoot.object3D.visible=false;
+  const title=panel(teachRoot,1.3,.1,'0 1.93 -.05',(c,W,H)=>{ const m=MODULES[state.module]; c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,`${state.module+1}. ${m.title}`,W-20,64,800); c.fillText(`${state.module+1}. ${m.title}`,W/2,H/2); },700);
+  teachRoot.titleEl=title;
+  diagramPanel=panel(teachRoot,.8,.68,'-.5 1.45 0',drawDiagram,900);
+  diagramPanel.setAttribute('rotation','0 18 0');
+  holder=ent(teachRoot,{position:'.45 1.32 .05',rotation:'0 -17 0'});
+  ent(teachRoot,{geometry:'primitive: cylinder; radius: .2; height: .012; segmentsRadial: 48',material:'color: #3a3442; roughness: .6',position:'.45 1.08 .05'});
+  ent(teachRoot,{geometry:'primitive: torus; radius: .2; radiusTubular: .004; segmentsTubular: 64',material:'color: #e2552d; emissive: #e2552d; emissiveIntensity: .4',position:'.45 1.087 .05',rotation:'90 0 0'});
+  tipPanel=panel(teachRoot,.48,.14,'.45 1.78 .05',(c,W,H)=>{ if(!tipData.label) return; rr(c,4,4,W-8,H-8,26); c.fillStyle='#1d1a17f0'; c.fill(); c.lineWidth=7; c.strokeStyle=tipData.pinned?'#e2552d':'#ffffff44'; c.stroke(); c.fillStyle='#fff'; c.textBaseline='alphabetic'; c.textAlign='left'; fitText(c,tipData.label,W-70,54,800); c.fillText(tipData.label,34,74); c.fillStyle='#e8dccb'; c.font='500 32px system-ui, sans-serif'; wrap(c,tipData.info,34,126,W-70,40); },1400);
+  tipPanel.setAttribute('rotation','0 -12 0'); tipPanel.object3D.visible=false;
+  notePanel=panel(teachRoot,.5,.085,'.45 1.635 .05',(c,W,H)=>{ if(!noteText) return; rr(c,4,4,W-8,H-8,22); c.fillStyle='#f4ead9f2'; c.fill(); c.fillStyle='#1d1a17'; c.font='500 30px system-ui, sans-serif'; c.textBaseline='alphabetic'; wrap(c,noteText,28,46,W-56,36); },1400);
+  notePanel.setAttribute('rotation','0 -12 0');
+  // toolbar
+  toolBar3D=ent(teachRoot,{position:'0 .96 .3',rotation:'-40 0 0'});
+  const mw=.155;
+  MODULES.forEach((m,i)=>modBtns3D.push(button(toolBar3D,{label:m.short,w:mw-.01,h:.055,pos:`${(i-2.5)*mw} .08 0`,onClick:()=>setModule(i)})));
+  button(toolBar3D,{label:'Home',w:mw-.01,h:.055,pos:`${3.5*mw} .08 0`,onClick:()=>setPhase(null)});
+  button(toolBar3D,{label:'Credits',w:mw-.01,h:.055,pos:`${-3.5*mw} .08 0`,onClick:()=>showCredits(true)});
+  buildCredits();
+  viewBtns3D=VIEW.map((v,i)=>button(toolBar3D,{label:v.label,w:.118,h:.05,pos:`${(i-3.5)*.125} -.08 0`,onClick:b=>{ if(v.toggle){ b.st.on=!b.st.on; redraw(b); v.fn(b.st.on); syncViewButtons(); } else v.fn(); }}));
+}
+
+let creditsRoot=null;
+function buildCredits(){
+  creditsRoot=ent(stage,{position:'0 1.52 .22'});
+  const p=panel(creditsRoot,1.0,.74,'0 0 0',(c,W,H)=>{
+    rr(c,0,0,W,H,30); c.fillStyle='#fbf7ef'; c.fill();
+    c.fillStyle='#1d1a17'; c.textAlign='left'; c.textBaseline='alphabetic';
+    c.font='800 52px system-ui, sans-serif'; c.fillText('Credits',40,74);
+    c.font='500 24px system-ui, sans-serif'; c.fillStyle='#5d544a'; c.fillText('Models, images and code used in this app, with their licenses.',40,112);
+    let y=170;
+    CREDITS.forEach(cr=>{
+      c.fillStyle='#e2552d'; c.fillRect(40,y-20,10,10);
+      c.fillStyle='#1d1a17'; c.font='700 27px system-ui, sans-serif'; y=wrap(c,cr.what,62,y,W-110,32);
+      c.font='400 23px system-ui, sans-serif'; c.fillStyle='#3d362e'; y=wrap(c,`${cr.who}. License: ${cr.license}.`,62,y,W-110,29);
+      if(cr.link){ c.fillStyle='#b0401f'; y=wrap(c,cr.link,62,y,W-110,29); }
+      y+=16;
+    });
+  },1000);
+  p.classList.add('clickable'); p.dataset.click='';
+  button(creditsRoot,{label:'Close credits',w:.24,h:.07,pos:'0 -.43 0',onClick:()=>showCredits(false)});
+  setVis(creditsRoot,false);
+  creditsRoot.querySelectorAll('.ui').forEach(b=>b.classList.remove('clickable'));
+}
+function showCredits(on,fromDialog){
+  if(creditsRoot){ setVis(creditsRoot,on); creditsRoot.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',on)); refreshRays(); }
+  const d=$('credits');
+  if(!fromDialog){ if(on&&!scene.is('vr-mode')&&!scene.is('ar-mode')){ try{ d.showModal(); }catch(e){} } else if(!on&&d.open) d.close(); }
+}
+let noteText='';
+function note(t){ noteText=t; redraw(notePanel); }
+
+function drawDiagram(c,W,H){
+  const m=MODULES[state.module], img=images[state.module];
+  rr(c,0,0,W,H,28); c.fillStyle='#fbf7ef'; c.fill();
+  c.fillStyle='#e2552d'; rr(c,0,0,W,86,28); c.fill(); c.fillRect(0,50,W,36);
+  c.fillStyle='#fff'; c.textBaseline='middle'; c.textAlign='left'; c.font='700 40px system-ui, sans-serif'; c.fillText(`Module ${state.module+1}  ·  ${m.title}`,32,44);
+  const ix=32, iy=110, iw=W-64, ih=H*.5;
+  if(img){ const s=Math.min(iw/img.width, ih/img.height), w=img.width*s, h=img.height*s; c.drawImage(img, ix+(iw-w)/2, iy+(ih-h)/2, w, h); }
+  else { c.setLineDash([16,12]); c.lineWidth=4; c.strokeStyle='#b9ab95'; rr(c,ix,iy,iw,ih,18); c.stroke(); c.setLineDash([]); c.fillStyle='#6d6253'; c.textAlign='center'; c.font='700 36px system-ui, sans-serif'; c.fillText('Diagram goes here',W/2,iy+ih/2-26); c.font='400 28px system-ui, sans-serif'; c.fillText(m.fig,W/2,iy+ih/2+18); c.fillText('Use "Load diagram image" in the side panel',W/2,iy+ih/2+56); }
+  let y=iy+ih+50; c.textAlign='left'; c.textBaseline='alphabetic';
+  c.fillStyle='#1d1a17'; c.font='800 32px system-ui, sans-serif'; c.fillText('Structures',32,y);
+  c.fillText('Talking points',W/2+8,y); y+=40;
+  c.font='500 26px system-ui, sans-serif'; let y1=y;
+  m.structures.forEach(s=>{ c.fillStyle='#e2552d'; c.fillRect(32,y1-16,10,10); c.fillStyle='#1d1a17'; y1=wrap(c,s,52,y1,W/2-80,32); });
+  let y2=y; c.fillStyle='#3d362e'; m.points.forEach(s=>{ y2=wrap(c,'• '+s,W/2+8,y2,W/2-40,32)+6; });
+}
+
+/* =====================================================================
+   STATE CHANGES
+   ===================================================================== */
+function setPhase(p){
+  state.phase=p;
+  menuRoot.object3D.visible=!p; teachRoot.object3D.visible=p==='teach';
+  menuRoot.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',!p));
+  teachRoot.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',p==='teach'));
+  $('teachUI').hidden=p!=='teach'; $('phTeach').classList.toggle('on',p==='teach');
+  $('modeName').textContent=p==='teach'?'Instructor teaching mode':'Choose a mode to start';
+  if(p==='teach') setModule(state.module,true); else { Object.values(groups).forEach(g=>setVis(g,false)); Object.values(glbEls).forEach(g=>setVis(g,false)); }
+  refreshRays();
+}
+function setModule(i,force){
+  if(i===state.module&&!force) return;
+  clearPin(); anim.growth=anim.flow=anim.shake=false; state.tools={}; state.module=i;
+  const m=MODULES[i];
+  if(!groups[m.id]){ groups[m.id]=ent(holder,{}); builders[m.id](groups[m.id]); }
+  MODULES.forEach((mm,j)=>{ if(groups[mm.id]) setVis(groups[mm.id], j===i && !glbEls[j]); if(glbEls[j]) setVis(glbEls[j], j===i); });
+  resetHolder();
+  // grab targets: whole model, except the wrist where each carpal is grabbable
+  Object.values(groups).concat(Object.values(glbEls)).forEach(g=>{ g.removeAttribute('grabbable'); g.removeAttribute('obb-collider'); });
+  { const tgt=glbEls[i]||groups[m.id]; setTimeout(()=>{ if(state.module===i) tgt.setAttribute('grabbable',''); },50); }
+  // module-specific resets
+  const g=groups[m.id];
+  if(m.id==='osteon'){ toggleView(g,false); g.lam.forEach(l=>setVis(l,true)); }
+  if(g.e) realReset(g);
+  if(m.id==='pelvis') pelvisReset(g);
+  if(glbEls[i]) note('Your model. Point at a part to see its mesh name.');
+  buildToolButtons(); modBtns3D.forEach((b,j)=>b.setOn(j===i));
+  document.querySelectorAll('#modRow button').forEach((b,j)=>b.classList.toggle('on',j===i));
+  redraw(teachRoot.titleEl); redraw(diagramPanel);
+  refreshRays();
+}
+function buildToolButtons(){
+  const m=MODULES[state.module], list=tools[m.id];
+  toolBtns3D.forEach(b=>b.remove()); toolBtns3D=[];
+  const w=Math.min(.2,1.12/list.length);
+  list.forEach((t,i)=>toolBtns3D.push(button(toolBar3D,{label:t.label,w:w-.012,h:.055,pos:`${(i-(list.length-1)/2)*w} 0 0`,onClick:()=>runTool(t)})));
+  $('toolRow').innerHTML=''; list.forEach(t=>{ const b=document.createElement('button'); b.textContent=t.label; b.onclick=()=>runTool(t); b.dataset.k=t.k; $('toolRow').appendChild(b); });
+  syncToolButtons();
+  setTimeout(refreshRays,30);
+}
+function runTool(t){
+  const g=groups[MODULES[state.module].id];
+  if(glbEls[state.module]){ toast('Tools work on the placeholder model'); }
+  if(t.toggle){ state.tools[t.k]=!state.tools[t.k]; t.fn(g,state.tools[t.k]); } else t.fn(g);
+  syncToolButtons();
+}
+function syncToolButtons(){
+  const list=tools[MODULES[state.module].id]||[];
+  toolBtns3D.forEach((b,i)=>list[i]&&b.setOn(list[i].toggle&&state.tools[list[i].k]));
+  document.querySelectorAll('#toolRow button').forEach(b=>{ const t=list.find(x=>x.k===b.dataset.k); b.classList.toggle('on',!!(t&&t.toggle&&state.tools[t.k])); });
+}
+function syncViewButtons(){
+  viewBtns3D.forEach((b,i)=>{ if(VIEW[i].toggle) b.setOn(VIEW[i].label==='Spin'?anim.spin:b.st.on); });
+  document.querySelectorAll('#viewRow button').forEach((b,i)=>{ if(VIEW[i].toggle) b.classList.toggle('on',anim.spin); });
+}
+
+/* ---------------- user assets: diagram images and .glb models ---------------- */
+function loadImage(i,url){ const im=new Image(); im.onload=()=>{ images[i]=im; if(i===state.module) redraw(diagramPanel); }; im.onerror=()=>toast('Could not load that image'); im.src=url; }
+function loadGLB(i,url){
+  if(glbEls[i]) glbEls[i].remove();
+  const e=ent(holder,{'gltf-model':`url(${url})`},'clickable part'); e.dataset.click=''; e.dataset.glb=''; e.dataset.label='Model'; e.dataset.info='Name taken from the mesh in your file.';
+  glbEls[i]=e; e.object3D.visible=false;
+  e.addEventListener('model-loaded',()=>{
+    const o=e.getObject3D('mesh'); o.traverse(m=>{ if(m.isMesh&&m.material) m.material=Array.isArray(m.material)?m.material.map(x=>x.clone()):m.material.clone(); });
+    const box=new THREE.Box3().setFromObject(o), size=box.getSize(new THREE.Vector3()), c=box.getCenter(new THREE.Vector3());
+    const s=.36/Math.max(size.x,size.y,size.z); o.scale.setScalar(s); o.position.copy(c).multiplyScalar(-s);
+    toast('Model loaded'); setModule(i,true);
+  });
+  e.addEventListener('model-error',()=>{ toast('Could not read that model'); e.remove(); delete glbEls[i]; });
+  wirePart(e);
+}
+
+/* ---------------- frame loop ---------------- */
+AFRAME.registerComponent('app',{
+  init(){
+    scene=this.el; stage=$('stage');
+    const start=()=>{
+      buildDashboard();
+      MODULES.forEach((m,i)=>{ if(m.diagram.url) loadImage(i,m.diagram.url); if(m.model.url) loadGLB(i,m.model.url); });
+      // HTML side panel
+      MODULES.forEach((m,i)=>{ const b=document.createElement('button'); b.textContent=m.short; b.onclick=()=>setModule(i); $('modRow').appendChild(b); });
+      VIEW.forEach(v=>{ const b=document.createElement('button'); b.textContent=v.label; b.onclick=()=>{ if(v.toggle){ v.fn(!anim.spin); syncViewButtons(); } else v.fn(); }; $('viewRow').appendChild(b); });
+      $('phTeach').onclick=()=>setPhase('teach');
+      $('credList').innerHTML=''; CREDITS.forEach(c=>{ const li=document.createElement('li'); const b=document.createElement('b'); b.textContent=c.what; li.appendChild(b); li.appendChild(document.createElement('br')); li.appendChild(document.createTextNode(`${c.who}. License: ${c.license}.`+(c.note?' '+c.note:''))); if(c.link){ li.appendChild(document.createTextNode(' ')); const a=document.createElement('a'); a.href=c.link; a.target='_blank'; a.rel='noopener'; a.textContent='Source'; li.appendChild(a); } $('credList').appendChild(li); });
+      $('credBtn').onclick=()=>showCredits(true);
+      $('credClose').onclick=()=>showCredits(false);
+      $('credits').addEventListener('close',()=>showCredits(false,true));
+      $('minBtn').onclick=()=>{ const u=$('ui'); u.classList.toggle('min'); $('minBtn').textContent=u.classList.contains('min')?'+':'–'; };
+      $('imgIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadImage(state.module,URL.createObjectURL(f)); e.target.value=''; };
+      $('glbIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadGLB(state.module,URL.createObjectURL(f)); e.target.value=''; };
+      setTimeout(refreshRays,100);
+    };
+    if(this.el.hasLoaded) start(); else this.el.addEventListener('loaded',start);
+    this.el.addEventListener('enter-vr',()=>$('ui').classList.add('min'));
+  },
+  tick(t,dt){
+    const now=performance.now();
+    for(let i=tweens.length-1;i>=0;i--){ const w=tweens[i], p=Math.min(1,(now-w.t0)/w.dur); w.fn(p); if(p>=1){ tweens.splice(i,1); w.done&&w.done(); } }
+    if(!holder) return;
+    dt=Math.min(dt||16,50)/1000;
+    if(anim.spin) holder.object3D.rotation.y+=dt*.5;
+    const g=groups[MODULES[state.module].id];
+    if(anim.growth&&g&&g.prolif){
+      anim.t+=dt; const k=(anim.t%4)/4;
+      g.prolif.object3D.position.y=-(anim.t*.006%.0105); g.hyper.object3D.position.y=-(anim.t*.006%.012);
+      g.dia.object3D.scale.y=1+k*.6; g.dia.object3D.position.y=g.dia.y0-(k*.6*.1)/2;
+    }
+    if(anim.flow&&g&&g.e&&g.e.paths){ g.e.paths.forEach((m,i)=>{ m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
+    if(anim.flow&&g&&g.flow){ const s=.6+.4*Math.sin(now/300); g.flow.forEach((f,i)=>{ const m=f.getObject3D('mesh'); if(m) m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
+    if(anim.shake&&g&&g.pivot){ anim.t+=dt; setAtlas(g,40*Math.sin(anim.t*2.2)); }
+    pbHoverTick();
+  }
+});
+}
+</script>
+</head>
+<body>
+<div id="ui">
+  <div class="top">
+    <div><h1>Skeleton lecture</h1><p class="sub" id="modeName">Choose a mode to start</p></div>
+    <button id="minBtn" aria-label="Collapse panel">–</button>
+  </div>
+  <div class="row" id="phaseRow">
+    <button id="credBtn" type="button">Credits</button>
+    <button id="phTeach">Instructor teaching</button>
+    <button id="phGame" disabled title="Phase 2, built next">Student escape room</button>
+  </div>
+  <div id="teachUI" hidden>
+    <p class="lbl">Module</p>
+    <div class="row mods" id="modRow"></div>
+    <p class="lbl">Demo tools</p>
+    <div class="row" id="toolRow"></div>
+    <p class="lbl">Model view</p>
+    <div class="row" id="viewRow"></div>
+    <p class="lbl">Pointed at</p>
+    <div id="info">Point at or click any part of the model.</div>
+    <p class="lbl">Your assets for this module</p>
+    <div class="row">
+      <label class="file">Load diagram image<input type="file" id="imgIn" accept="image/png,image/jpeg,image/webp"></label>
+      <label class="file">Load .glb model<input type="file" id="glbIn" accept=".glb,.gltf"></label>
+    </div>
+  </div>
+  <details>
+    <summary>Using it on the Quest 3</summary>
+    <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
+    <p><b>Hands:</b> point and pinch to press a button or highlight a part, or touch a button with your fingertip. Pinch on the model to grab and turn it.<br><b>Controllers:</b> aim the laser and pull the trigger.<br><b>Place here</b> moves the whole display in front of you and anchors it to the room.</p>
+    <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
+    <p>The 3D models are simple placeholders. Load your own .glb and diagram for each module with the buttons above. Part names come from the mesh names in the file.</p>
+  </details>
+</div>
+<dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
+<div id="toast" role="status"></div>
+
+<a-scene id="scene" xr-mode-ui="XRMode: xr" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30" loading-screen="enabled: false" app>
+  <a-sky color="#201d26" hide-on-enter-ar></a-sky>
+  <a-entity light="type: ambient; intensity: 0.75"></a-entity>
+  <a-entity light="type: directional; intensity: 1.2" position="1 3 2"></a-entity>
+  <a-entity light="type: directional; intensity: 0.4" position="-2 1 -1"></a-entity>
+  <a-entity id="floor" geometry="primitive: circle; radius: 3" material="color: #2a2631" rotation="-90 0 0" hide-on-enter-ar></a-entity>
+  <a-entity id="rig">
+    <a-entity id="cam" camera position="-0.28 1.55 0.38" look-controls="pointerLockEnabled: false" wasd-controls="acceleration: 18"></a-entity>
+    <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-tracking-grab-controls="hand: left" hand-ray="hand: left"></a-entity>
+    <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-tracking-grab-controls="hand: right" hand-ray="hand: right"></a-entity>
+    <a-entity laser-controls="hand: right; model: false" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+    <a-entity laser-controls="hand: left; model: false" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+  </a-entity>
+  <a-entity id="stage" anchored="persistent: true" position="0 0 -1.15"></a-entity>
+</a-scene>
+
+</body>
+</html>
