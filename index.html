@@ -302,7 +302,51 @@ AFRAME.registerComponent('two-hand-scale', {
   }
 });
 (function(){ const C=AFRAME.components['hand-tracking-controls']; if(!C) return; const P=C.Component.prototype, orig=P.updateHandDotsModel;
-  P.updateHandDotsModel=function(){ if(this.el.sceneEl.is('ar-mode')){ (this.jointEls||[]).forEach(j=>j.object3D.visible=false); return; } return orig.apply(this,arguments); }; })();
+  P.updateHandDotsModel=function(){ (this.jointEls||[]).forEach(j=>j.object3D.visible=false); }; })();
+/* Hand outline: soft see-through fingers drawn exactly at the tracked joints (in the rig's space), so they sit on your real hands.
+   It turns orange when a fist would grab something, and stays orange while holding. */
+const HAND_BONES=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[8,9],[0,10],[10,11],[11,12],[12,13],[13,14],[0,15],[15,16],[16,17],[17,18],[18,19],[0,20],[20,21],[21,22],[22,23],[23,24]];
+/* Wrist menu: turn your left palm toward your face (hand open) and a small menu appears above it; press with your right fingertip. */
+AFRAME.registerComponent('wrist-menu',{
+  init(){ this.root=null; this.shownT=0; this.on=false; this.key=''; },
+  build(){ const m=MODULES[state.module]; const key=m.id+'|'+PAGE_SEC; if(this.root&&this.key===key) return; this.key=key;
+    if(!this.root){ this.root=document.createElement('a-entity'); this.el.sceneEl.appendChild(this.root); this.root.object3D.visible=false; }
+    [...this.root.children].forEach(c=>c.remove());
+    const views=MODULES.map((v,i)=>[v,i]).filter(([v])=>v.sec===m.sec).slice(0,6);
+    const items=views.map(([v,i])=>({label:v.vshort,fn:()=>setModule(i)})).concat([
+      {label:'Recenter',fn:()=>placeHere()},{label:'Reset',fn:()=>resetAll()},{label:'Home',fn:()=>{ if(PAGE_SEC&&!CLASS_MODE) location.href=secURL(null); else setPhase(null); }},
+      {label:'Text +',fn:()=>setTextScale(1.25)},{label:'Text −',fn:()=>setTextScale(.8)}]);
+    const rows=Math.ceil(items.length/3);
+    items.forEach((it,k)=>button(this.root,{label:it.label,w:.095,h:.045,pos:`${(k%3-1)*.102} ${(rows-1)/2*.052-Math.floor(k/3)*.052} 0`,onClick:it.fn}));
+    setTimeout(()=>this.setOn(this.on,true),0); },
+  setOn(v,force){ if(!this.root||(this.on===v&&!force)) return; this.on=v; this.root.object3D.visible=v;
+    this.root.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',v)); refreshRays(); },
+  tick(){ if(!teachRoot||!state.phase) return; const h=this.el.components['hand-tracking-controls'];
+    let want=false; const now=performance.now();
+    if(h&&h.hasPoses&&h.jointPoses&&!GRAB.held.left){ const f=fistAmount(this.el);
+      if(f!==null&&f>1.6){ const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld(); const J=h.jointPoses, P=i=>new THREE.Vector3(J[i*16+12],J[i*16+13],J[i*16+14]).applyMatrix4(rig.matrixWorld);
+        const w=P(0), a=P(6).sub(w), b=P(21).sub(w), n=new THREE.Vector3().crossVectors(a,b).normalize(), palm=P(10), head=new THREE.Vector3(); this.el.sceneEl.camera.getWorldPosition(head);
+        const toHead=head.clone().sub(palm).normalize();
+        if(n.dot(toHead)>.55){ want=true; this.build(); const pos=palm.clone().add(toHead.clone().multiplyScalar(.05)).add(new THREE.Vector3(0,.12,0)); const o=this.root.object3D; o.position.copy(pos); o.lookAt(head); } } }
+    if(want){ this.shownT=now; if(!this.on) this.setOn(true); } else if(this.on&&now-this.shownT>500) this.setOn(false); }
+});
+AFRAME.registerComponent('hand-ghost',{
+  init(){ this.mat=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.28,depthTest:false,depthWrite:false});
+    this.tips=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.55,depthTest:false,depthWrite:false});
+    this.bones=new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,10,1,true),this.mat,HAND_BONES.length);
+    this.joints=new THREE.InstancedMesh(new THREE.SphereGeometry(1,12,8),this.tips,25);
+    [this.bones,this.joints].forEach(m=>{ m.frustumCulled=false; m.renderOrder=999; m.visible=false; m.raycast=()=>{}; this.el.sceneEl.object3D.add(m); });
+    this.p=[...Array(25)].map(()=>new THREE.Vector3()); this.m=new THREE.Matrix4(); this.q=new THREE.Quaternion(); this.up=new THREE.Vector3(0,1,0); },
+  tick(){ const h=this.el.components['hand-tracking-controls'];
+    if(!h||!h.hasPoses||!h.jointPoses){ this.bones.visible=this.joints.visible=false; return; }
+    const rig=document.getElementById('rig').object3D; rig.updateMatrixWorld(); const J=h.jointPoses;
+    for(let i=0;i<25;i++) this.p[i].set(J[i*16+12],J[i*16+13],J[i*16+14]).applyMatrix4(rig.matrixWorld);
+    const hot=this.el.hot; const col=hot?0xff8a4c:0xffffff; this.mat.color.setHex(col); this.tips.color.setHex(col); this.mat.opacity=hot?.45:.28;
+    HAND_BONES.forEach(([a,b],k)=>{ const A=this.p[a], B=this.p[b], d=B.clone().sub(A), L=d.length()||1e-4; const r=a===0?.006:(b%5===4||b===4)?.0065:.008;
+      this.q.setFromUnitVectors(this.up,d.normalize()); this.m.compose(A.clone().lerp(B,.5),this.q,new THREE.Vector3(r,L,r)); this.bones.setMatrixAt(k,this.m); });
+    for(let i=0;i<25;i++){ const r=[4,9,14,19,24].includes(i)?.009:.007; this.m.compose(this.p[i],new THREE.Quaternion(),new THREE.Vector3(r,r,r)); this.joints.setMatrixAt(i,this.m); }
+    this.bones.instanceMatrix.needsUpdate=this.joints.instanceMatrix.needsUpdate=true; this.bones.visible=this.joints.visible=true; }
+});
 AFRAME.registerComponent('hand-ray', {
   schema:{hand:{default:'right'}},
   init(){
@@ -322,6 +366,7 @@ AFRAME.registerComponent('hand-ray', {
     if(on){ const f=fistAmount(this.el); if(f!==null&&f<1.42){ this.fistPinch=true; return; } }
     else if(this.fistPinch){ this.fistPinch=false; return; }
     const g=this.el.components['hand-tracking-grab-controls'];
+    if(on&&performance.now()-(GRAB.lastRelease||0)<900) return;
     if(on){ if(g&&g.collidedEl) return; if(this.hit){ this.down=this.hit; this.hit.emit('mousedown',{cursorEl:this.el,intersection:this.lastI}); } }
     else if(this.down){ const d=this.down; this.down=null; d.emit('mouseup',{cursorEl:this.el}); if(d===this.hit) d.emit('click',{cursorEl:this.el,intersection:this.lastI}); }
   },
@@ -823,7 +868,7 @@ function boneCard(g){
     c.fillStyle='#fff'; c.textAlign='left'; c.textBaseline='alphabetic'; fitText(c,d.label,W-90,124,800); c.fillText(d.label,48,140);
     c.fillStyle='#e8dccb'; let fs=76, L; for(;fs>=30;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,d.info||'',W-96); if(176+L.length*fs*1.22<=H-34) break; }
     L.forEach((ln,i)=>c.fillText(ln,48,176+fs*1.02+i*fs*1.22)); },3900);
-  card.setAttribute('billboard',''); card.isCard=true; card.object3D.visible=false; g.card=card; return card;
+  card.setAttribute('billboard',''); card.isCard=true; addHandle(card,.16); card.object3D.visible=false; g.card=card; return card;
 }
 function boneRadius(g,node){ g.rad=g.rad||{}; if(g.rad[node]) return g.rad[node]; const b=new THREE.Box3(); g.e.groups[node].meshes.forEach(m=>b.expandByObject(m)); const r=b.getSize(new THREE.Vector3()).length()/2; return g.rad[node]=r; }
 function focusBone(g,node,force){
@@ -869,7 +914,14 @@ function setCarrierWorld(P,pos,quat){
   P.carrier.position.copy(pos).applyMatrix4(inv);
   const pq=new THREE.Quaternion(); par.getWorldQuaternion(pq); P.carrier.quaternion.copy(pq.invert().multiply(quat));
 }
-const GRAB={held:{left:null,right:null},els:{},model:null};
+const GRAB={held:{left:null,right:null},els:{},model:null,hover:{}};
+// Grab handles: an orange bar under each movable panel; it and the red ring brighten when a hand can grab them, and stay bright while held
+function addHandle(el,h){ if(!el||el.handle) return; const b=document.createElement('a-entity');
+  b.setAttribute('geometry',`primitive: plane; width: .14; height: .022`); b.setAttribute('material','shader: flat; color: #e2552d; transparent: true; opacity: .9');
+  b.setAttribute('position',`0 ${-h/2-.02} .003`); el.appendChild(b); el.handle=b; }
+function grabFeedback(){ const held=new Set(Object.values(GRAB.held).filter(Boolean).map(H=>H.P.panel||(H.P.whole?stand:null))), hov=new Set(Object.values(GRAB.hover).filter(Boolean));
+  [diagramPanel,tipPanel,notePanel,...Object.values(groups).map(g=>g&&g.card)].forEach(el=>{ if(!el||!el.handle) return; const on=held.has(el)||hov.has(el); if(el.handle.lit!==on){ el.handle.lit=on; el.handle.setAttribute('material','color',on?'#ffd0b0':'#e2552d'); } });
+  if(standRing){ const on=held.has(stand)||hov.has(stand); if(standRing.lit!==on){ standRing.lit=on; glow(standRing.object3D,on?0xffb08a:null); } } }
 /* Same grab for hands (fist) and controllers (grip button). pose() = palm for hands, the controller itself for controllers. */
 AFRAME.registerComponent('hand-grab',{
   schema:{hand:{default:'right'},controller:{default:false}},
@@ -883,9 +935,17 @@ AFRAME.registerComponent('hand-grab',{
   otherPose(pos,quat){ const side=this.data.hand==='right'?'left':'right', el=GRAB.els[side]; const c=el&&el.components['hand-grab']; return c?c.pose(pos,quat):false; },
   tick(t,dt){
     if(!this.data.controller){
-      const f=fistAmount(this.el); if(f===null){ if(this.closed){ this.closed=false; this.release(); } return; }
-      if(!this.closed&&f<1.3){ this.closed=true; GRAB.els[this.data.hand]=this.el; this.grab(); }
-      else if(this.closed&&f>1.5){ this.closed=false; this.release(); }
+      const f=fistAmount(this.el), now=performance.now();
+      if(f===null){ if(this.closed&&now-(this.seen||0)>400){ this.closed=false; this.release(); } if(f===null&&!this.closed) return; }
+      else { this.seen=now;
+        if(!this.closed){ this.closeN=f<1.38?(this.closeN||0)+1:0; if(this.closeN>=2){ this.closed=true; this.openT=0; GRAB.els[this.data.hand]=this.el; this.grab(); } }
+        else if(f>1.6){ if(!this.openT) this.openT=now; else if(now-this.openT>120){ this.closed=false; this.openT=0; this.release(); } }
+        else this.openT=0; }
+      // outline turns orange when a fist here would grab something (checked ten times a second)
+      if(!this.closed&&now>(this.hotT||0)){ this.hotT=now+100; if(this.pose(this.pp,this.pq)) this.el.hot=!!this.target(); }
+      if(this.closed) this.el.hot=!!GRAB.held[this.data.hand];
+      GRAB.hover[this.data.hand]=!this.closed&&this.el.hot?(this.tgtEl||(this.ringHit()?stand:null)):null; grabFeedback();
+      if(f===null) return;
     }
     const H=GRAB.held[this.data.hand]; if(!H) return;
     if(!this.pose(this.pp,this.pq)) return;
@@ -918,8 +978,19 @@ AFRAME.registerComponent('hand-grab',{
       let o=I.object; const n=o.userData.node; while(o&&!o.el) o=o.parent; return (o&&o.el===g.e&&n&&g.e.groups[n])?n:null; }
     const HR=this.el.components['hand-ray']; const I=HR&&HR.lastI; const n=I&&I.object&&I.object.userData.node; return (n&&HR.hit===g.e&&g.e.groups[n])?n:null;
   },
+  ringHit(){ if(!stand||!holder||!holder.object3D.visible) return false;
+    const S=stand.object3D, c=new THREE.Vector3(), ws=new THREE.Vector3(); S.getWorldPosition(c); S.getWorldScale(ws);
+    const r=.2*ws.x, dy=this.pp.y-c.y, dh=Math.hypot(this.pp.x-c.x,this.pp.z-c.z);
+    return dy>-.1&&dy<.14&&dh<r+.12; },  // anywhere over the base, up to a hand's width above it
+  ringClose(){ if(!this.ringHit()) return false; const c=new THREE.Vector3(); stand.object3D.getWorldPosition(c); return Math.abs(this.pp.y-c.y)<.07; },
+  target(){ const me=this.data.hand; if(GRAB.held[me==='right'?'left':'right']) return 'join';
+    this.tgtEl=null; if(this.ringClose()) return 'ring';
+    const pe=this.pointedPanel(); if(pe){ this.tgtEl=pe; return 'panel'; }
+    const g=groups[MODULES[state.module].id];
+    if(g&&g.e&&g.e.ready&&PULLABLE.has(g.e.key)&&this.nearNode(g)) return 'bone';
+    if(this.ringHit()) return 'ring'; return null; },
   pointedPanel(){
-    const cg=groups[MODULES[state.module].id]; const C=[diagramPanel,tipPanel,notePanel,cg&&cg.card].filter(el=>el&&el.object3D.visible); if(!C.length) return null;
+    const cg=groups[MODULES[state.module].id]; const C=[diagramPanel,tipData.label&&tipPanel,noteText&&notePanel,cg&&cg.card].filter(el=>el&&el.object3D.visible); if(!C.length) return null;
     for(const el of C){ const o=el.object3D, box=new THREE.Box3().setFromObject(o);
       if(box.isEmpty()){ const w=new THREE.Vector3(), ws=new THREE.Vector3(); o.getWorldPosition(w); o.getWorldScale(ws); box.setFromCenterAndSize(w,new THREE.Vector3(.36,.16,.04).multiplyScalar(ws.x)); }
       if(box.expandByScalar(.07).containsPoint(this.pp)) return el; }
@@ -928,7 +999,7 @@ AFRAME.registerComponent('hand-grab',{
   },
   grabPanel(el){
     if(el.isCard){ const cg=groups[MODULES[state.module].id]; if(cg) cg.cardPinned=true; }
-    else if(el===diagramPanel){ if(!diagZoom){ diagZoom=true; diagramPanel.removeAttribute('grabbable'); diagramPanel.removeAttribute('obb-collider'); } }
+    else if(el===diagramPanel){ diagPlaced=true; if(!diagZoom){ diagZoom=true; diagramPanel.removeAttribute('grabbable'); diagramPanel.removeAttribute('obb-collider'); } }
     else if(el.pop&&!el.pop.on){ const o=el.object3D; if(!el.pop.home) el.pop.home={p:o.position.clone(),r:o.rotation.y,s:o.scale.x}; el.pop.on=true; }
     const o=el.object3D, cw=new THREE.Vector3(), cq=new THREE.Quaternion(); o.getWorldPosition(cw); o.getWorldQuaternion(cq);
     const iq=this.pq.clone().invert();
@@ -947,16 +1018,18 @@ AFRAME.registerComponent('hand-grab',{
     if(this.data.controller){ const rc=this.el.components.raycaster, I=rc&&rc.intersections&&rc.intersections[0]; let o=I&&I.object; while(o&&!o.el) o=o.parent; return o&&o.el; }
     const HR=this.el.components['hand-ray']; return HR&&HR.hit;
   },
+  buzz(){ try{ const tc=this.el.components['tracked-controls'], gp=tc&&tc.controller&&tc.controller.gamepad, a=gp&&gp.hapticActuators&&gp.hapticActuators[0]; a&&a.pulse(.5,40); }catch(e){} },
   grab(){
     if(!this.pose(this.pp,this.pq)) return;
+    setTimeout(()=>{ if(GRAB.held[this.data.hand]&&this.data.controller) this.buzz(); },0);
     const me=this.data.hand, other=GRAB.held[me==='right'?'left':'right'];
     // the other hand already holds something: this fist joins it, anywhere, to resize it
     if(other){ GRAB.held[me]={g:other.g,P:other.P,two:null,fly:1,relPos:new THREE.Vector3(),relQ:new THREE.Quaternion()}; return; }
-    // the figure, a text box or a bone's name card
-    const pe=this.pointedPanel(); if(pe){ this.grabPanel(pe); return; }
+    // the figure, a text box or a bone's name card (a hand right at the ring's base takes the ring)
+    const pe=!this.ringClose()&&this.pointedPanel(); if(pe){ this.grabPanel(pe); return; }
     const m=MODULES[state.module], g=groups[m.id];
     // reach into the skeleton: take out the bone at your hand
-    if(g&&g.e&&g.e.ready&&PULLABLE.has(g.e.key)){
+    if(!this.ringClose()&&g&&g.e&&g.e.ready&&PULLABLE.has(g.e.key)){
       let node=this.nearNode(g);
       // pointing at a bone already taken out: grab it from where you are
       if(!node){ const n=this.pointedNode(g); if(n&&g.pulled&&g.pulled[n]) node=n; }
@@ -969,23 +1042,20 @@ AFRAME.registerComponent('hand-grab',{
         note(`${focusLabel(g,node)} in hand. Turn it to look around; make a fist with your other hand to pull it bigger. Let go near its orange outline to put it back.`);
         return; } }
     // the red ring: the handle for the whole model
-    if(stand&&holder&&holder.object3D.visible){ const S=stand.object3D, c=new THREE.Vector3(), ws=new THREE.Vector3(); S.getWorldPosition(c); S.getWorldScale(ws);
-      const r=.2*ws.x, dy=this.pp.y-c.y, dh=Math.hypot(this.pp.x-c.x,this.pp.z-c.z);
-      if(Math.abs(dy)<.12&&Math.abs(dh-r)<.09+.04*ws.x||Math.abs(dy)<.08&&dh<r){ const cq=new THREE.Quaternion(); S.getWorldQuaternion(cq);
+    if(this.ringHit()){ const S=stand.object3D, c=new THREE.Vector3(), cq=new THREE.Quaternion(); S.getWorldPosition(c); S.getWorldQuaternion(cq);
         GRAB.held[me]={g:null,P:{carrier:S,whole:true,noRot:true,q0:cq.clone()},fly:1,relPos:c.clone().sub(this.pp),relQ:new THREE.Quaternion(),two:null};
-        glow(standRing.object3D,0xffb08a);
         note('Model in hand: move it anywhere. Grab the ring with your other hand too, then pull apart to enlarge or twist to turn it.');
-        return; } }
+        return; }
   },
   release(){
-    const me=this.data.hand, H=GRAB.held[me]; if(!H) return; GRAB.held[me]=null;
+    const me=this.data.hand, H=GRAB.held[me]; if(!H) return; GRAB.held[me]=null; GRAB.lastRelease=performance.now();
     const other=GRAB.held[me==='right'?'left':'right'];
     if(other&&other.P===H.P){
       const op=new THREE.Vector3(), oq=new THREE.Quaternion();
       if(this.otherPose(op,oq)){ const cw=new THREE.Vector3(), cq=new THREE.Quaternion(); H.P.carrier.getWorldPosition(cw); H.P.carrier.getWorldQuaternion(cq);
         if(H.P.noRot){ other.relPos=cw.sub(op); other.relQ=new THREE.Quaternion(); if(!H.P.face) H.P.q0=cq.clone(); } else { other.relPos=cw.sub(op).applyQuaternion(oq.clone().invert()); other.relQ=oq.clone().invert().multiply(cq); } other.fly=1; other.two=null; }
       return; }
-    if(H.P.whole) glow(standRing.object3D,null);
+    grabFeedback();
     if(H.P.panel||H.P.whole) return;
     pullEnd(H.g,H.P);
   }
@@ -1310,6 +1380,7 @@ const VIEW = [
 ];
 function rotHolder(x,y){ const r=holder.object3D.rotation, x0=r.x, y0=r.y; tween(400,p=>{ r.x=x0+(x*Math.PI/180)*ease(p); r.y=y0+(y*Math.PI/180)*ease(p); }); }
 function scaleHolder(f){ const s=holder.object3D.scale.x, t=Math.max(.3,Math.min(4,s*f)); tween(300,p=>holder.object3D.scale.setScalar(s+(t-s)*ease(p))); }
+function resetAll(){ resetHolder(); const g=groups[MODULES[state.module].id]; if(g&&g.e) realReset(g); if(g){ g.cardPinned=false; } if(diagZoom) zoomDiagram(false); [tipPanel,notePanel].forEach(el=>{ if(el&&el.pop&&el.pop.on) popPanel(el,false); }); }
 function resetHolder(){ const H=holder.object3D, S=stand.object3D; S.position.set(.45,1.08,.05); S.rotation.set(0,0,0); S.scale.setScalar(1); S.attach(H); H.position.set(0,.24,0); H.rotation.set(0,-.3,0); H.scale.setScalar(1); Object.values(groups).forEach(g=>{ const o=g.object3D; if(o.parent!==H) H.attach(o); o.position.set(0,0,0); o.rotation.set(0,0,0); o.scale.setScalar(1); }); anim.spin=false; syncViewButtons(); }
 function placeHere(){
   const cam=scene.camera, p=new THREE.Vector3(), q=new THREE.Quaternion(); cam.getWorldPosition(p); cam.getWorldQuaternion(q);
@@ -1333,11 +1404,11 @@ function buildDashboard(){
   button(menuRoot,{label:'Credits',w:.18,h:.07,pos:'.36 -.26 0',onClick:()=>showCredits(true)});
   // teaching root
   teachRoot=ent(stage,{}); teachRoot.object3D.visible=false;
-  const title=panel(teachRoot,1.3,.1,'0 1.93 -.05',(c,W,H)=>{ const m=MODULES[state.module]; c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,m.title,W-20,64,800); c.fillText(m.title,W/2,H/2); },700);
-  teachRoot.titleEl=title;
+  const title=panel(teachRoot,.8,.1,'-.5 1.86 0',(c,W,H)=>{ const m=MODULES[state.module]; c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,m.title,W-20,64,800); c.fillText(m.title,W/2,H/2); },700);
+  teachRoot.titleEl=title; title.setAttribute('rotation','0 18 0');
   netPanel=panel(teachRoot,.5,.05,'0 2.01 -.05',(c,W,H)=>{ if(!netText) return; rr(c,4,4,W-8,H-8,H*.4); c.fillStyle=NET.teacherSeen?'#2e7d4fe6':'#1d1a17e6'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,netText,W-30,Math.round(H*.5),700); c.fillText(netText,W/2,H/2); },700); netPanel.object3D.visible=false;
   diagramPanel=panel(teachRoot,.8,.68,'-.5 1.45 0',drawDiagram,1800);
-  diagramPanel.setAttribute('rotation','0 18 0');
+  diagramPanel.setAttribute('rotation','0 18 0'); addHandle(diagramPanel,.68);
   diagramPanel.classList.add('clickable'); diagramPanel.addEventListener('click',diagramClick);
   notesBtn=button(diagramPanel,{label:'Teacher notes',w:.17,h:.045,pos:'.1 .302 .01',onClick:b=>{ notesOn=!notesOn; b.label=notesOn?'Hide notes':'Teacher notes'; b.setOn(notesOn); redraw(diagramPanel); }});
   figBtn=button(diagramPanel,{label:'Next figure',w:.17,h:.045,pos:'.29 .302 .01',onClick:()=>nextFig()});
@@ -1348,10 +1419,10 @@ function buildDashboard(){
   stand.object3D.add(holder.object3D); holder.object3D.position.set(0,.24,0); holder.object3D.rotation.set(0,-.3,0);
   tipPanel=panel(teachRoot,.48,.17,'.45 1.79 .05',(c,W,H)=>{ if(!tipData.label) return; rr(c,4,4,W-8,H-8,26); c.fillStyle='#1d1a17f0'; c.fill(); c.lineWidth=7; c.strokeStyle=tipData.pinned?'#e2552d':'#ffffff44'; c.stroke(); c.fillStyle='#fff'; c.textBaseline='alphabetic'; c.textAlign='left'; fitText(c,tipData.label,W-70,54,800); c.fillText(tipData.label,34,74); c.fillStyle='#e8dccb'; let fs=32, L; for(;fs>=16;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,tipData.info||'',W-70); if(104+L.length*fs*1.25<=H-18) break; } L.forEach((ln,i)=>c.fillText(ln,34,104+fs*1.05+i*fs*1.25)); },1400);
   tipPanel.setAttribute('rotation','0 -12 0'); tipPanel.object3D.visible=false;
-  makePoppable(tipPanel,{p:[.1,1.66,.42],s:1.9});
+  makePoppable(tipPanel,{p:[.1,1.66,.42],s:1.9}); addHandle(tipPanel,.17);
   notePanel=panel(teachRoot,.34,.16,'.86 1.42 .12',(c,W,H)=>{ if(!noteText) return; rr(c,4,4,W-8,H-8,22); c.fillStyle='#f4ead9f2'; c.fill(); c.fillStyle='#1d1a17'; c.textBaseline='alphabetic'; c.textAlign='left'; let fs=34, L; for(;fs>=16;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,noteText,W-56); if(18+L.length*fs*1.22<=H-14) break; } L.forEach((ln,i)=>c.fillText(ln,28,18+fs*1.02+i*fs*1.22)); },1400);
   notePanel.setAttribute('rotation','0 -38 0');
-  makePoppable(notePanel,{p:[.22,1.27,.42],s:1.9});
+  makePoppable(notePanel,{p:[.22,1.27,.42],s:1.9}); addHandle(notePanel,.16);
   // toolbar
   toolBar3D=ent(teachRoot,{position:'0 .96 .3',rotation:'-40 0 0'});
   // one navigation row: Sections menu, this section's views, Reset, Place here. Tools go in the row(s) below.
@@ -1359,7 +1430,7 @@ function buildDashboard(){
   const items=SECTIONS.map(S=>({label:S.short,fn:()=>goSection(S.id),sec:true})).concat([{label:'Credits',fn:()=>showCredits(true)},{label:'Home',fn:()=>{ if(PAGE_SEC&&!CLASS_MODE) location.href=secURL(null); else setPhase(null); }},{label:'Text bigger',fn:()=>setTextScale(1.25),stay:true},{label:'Text smaller',fn:()=>setTextScale(.8),stay:true}]);
   items.forEach((it,i)=>{ const b=button(secMenu,{label:it.label,w:.17,h:.055,pos:`${(i%4-1.5)*.18} ${.07-Math.floor(i/4)*.07} 0`,onClick:()=>{ if(!it.stay) toggleSecMenu(false); it.fn(); }}); if(it.sec) modBtns3D.push(b); });
   secBtn=button(toolBar3D,{label:'Sections',w:.17,h:.055,pos:'-.52 .08 0',onClick:()=>toggleSecMenu()});
-  button(toolBar3D,{label:'Reset',w:.11,h:.055,pos:'.42 .08 0',onClick:()=>{ resetHolder(); const g=groups[MODULES[state.module].id]; if(g&&g.e) realReset(g); }});
+  button(toolBar3D,{label:'Reset',w:.11,h:.055,pos:'.42 .08 0',onClick:()=>resetAll()});
   button(toolBar3D,{label:'Recenter',w:.13,h:.055,pos:'.555 .08 0',onClick:()=>placeHere()});
   setTimeout(()=>toggleSecMenu(false),0);
   buildCredits();
@@ -1412,7 +1483,7 @@ REAL.legmove=Object.assign({},REAL.leg,{marks:[],explode:0,rig:{"joints":[{"n":"
 const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec8d1f09920fb59c","figures/fig-6-6.jpg"]},"6.7":{"t":"Anatomy of a long bone","u":["/_blob/d0f3bffffb9a0a427d920d5f3df39901","figures/fig-6-7.jpg"]},"6.16":{"t":"Intramembranous ossification","u":["/_blob/e2395ec334ca5693a3a1d67a72112f90","figures/fig-6-16.jpg"]},"6.17":{"t":"Endochondral ossification","u":["/_blob/52d8b01e9351eafd23821e419a8b5d9f","figures/fig-6-17.jpg"]},"6.18":{"t":"Longitudinal bone growth","u":["/_blob/edf1a9c23f0c8bec788789d28bd84e55","figures/fig-6-18.jpg"]},"6.19":{"t":"Epiphyseal plate to epiphyseal line","u":["/_blob/17807d57a90aa385a20e1b50cf04837e","figures/fig-6-19.jpg"]},"7.4":{"t":"Anterior view of skull","u":["/_blob/bfb2d8967222112ae215c420ed25407c","figures/fig-7-4.jpg"]},"7.5":{"t":"Lateral view of skull","u":["/_blob/d997eeeac5362291b0d0972013cd3939","figures/fig-7-5.jpg"]},"7.8":{"t":"Base of skull","u":["/_blob/2de3a70f3a93a5d9dc5b209f0de43b14","figures/fig-7-8.jpg"]},"7.19":{"t":"Hyoid bone","u":["/_blob/33deb31ac5407d3b65bf3601260bf5d0","figures/fig-7-19.jpg"]},"7.20":{"t":"Vertebral column","u":["/_blob/b86785ef019dead70d5a5e244983ba2a","figures/fig-7-20.jpg"]},"7.23":{"t":"Parts of a typical vertebra","u":["/_blob/83db76ed423f3a43901bcd1821780a32","figures/fig-7-23.jpg"]},"7.25":{"t":"Cervical vertebrae","u":["/_blob/eb840f2ae5359b40b6646d04274ae0e3","figures/fig-7-25.jpg"]},"7.26":{"t":"Thoracic vertebrae","u":["/_blob/1e52e5266d9bf3e11fc08a2bcec4ce0b","figures/fig-7-26.jpg"]},"7.28":{"t":"Lumbar vertebrae","u":["/_blob/afe6f18b1ff33b52296afc96ff5e7520","figures/fig-7-28.jpg"]},"7.32":{"t":"Thoracic cage","u":["/_blob/0c77f925a2727da040d9da086f401170","figures/fig-7-32.jpg"]},"7.33":{"t":"Newborn skull","u":["/_blob/fd436b924b890cd4383c362ef89fb217","figures/fig-7-33.jpg"]},"8.3":{"t":"Pectoral girdle","u":["/_blob/8f6b6a1f89492ddf255d3a2381beffcd","figures/fig-8-3.jpg"]},"8.4":{"t":"Scapula","u":["/_blob/d0a63f0fb1551220fca1aa08bd2d80ea","figures/fig-8-4.jpg"]},"8.5":{"t":"Humerus and elbow joint","u":["/_blob/3e3a6d0db28d44558237c8c021d86d22","figures/fig-8-5.jpg"]},"8.6":{"t":"Ulna and radius","u":["/_blob/2c24de54d4ab24e73c34e586808c2c33","figures/fig-8-6.jpg"]},"8.7":{"t":"Bones of the wrist and hand","u":["/_blob/20bfed2b22c9999c9f9012c1f0885033","figures/fig-8-7.jpg"]},"8.12":{"t":"Pelvis","u":["/_blob/0f3c15134c38c44c44b04c5ca8cbc362","figures/fig-8-12.jpg"]},"8.13":{"t":"The hip bone","u":["/_blob/746e4ec1b26f1461e8065c972fd7188e","figures/fig-8-13.jpg"]},"8.15":{"t":"Male and female pelvis","u":["/_blob/3fb498f2c597b47f95e752b9bea51c18","figures/fig-8-15.jpg"]},"8.16":{"t":"Femur and patella","u":["/_blob/6a6e4d9785893157afa7bd8ff5f32971","figures/fig-8-16.jpg"]},"8.18":{"t":"Tibia and fibula","u":["/_blob/012ca4f4519d9b2fd902b226966d6d4b","figures/fig-8-18.jpg"]},"8.19":{"t":"Bones of the foot","u":["/_blob/108fd42281742c6c94a7512c2f7ef1e5","figures/fig-8-19.jpg"]},"9.5":{"t":"Fibrous joints","u":["/_blob/12f85b0d3ee3b86f70a077c293c003bc","figures/fig-9-5.jpg"]},"9.6":{"t":"Newborn skull fontanelles","u":["/_blob/f5e356fa59a3ece3e7dcd6ee22282c2c","figures/fig-9-6.jpg"]},"9.7":{"t":"Cartilaginous joints","u":["/_blob/a0f63f3f66b884f6d6688ba60aa5beb5","figures/fig-9-7.jpg"]},"9.8":{"t":"Synovial joint","u":["/_blob/0ec49266472553707d855498d344f0c7","figures/fig-9-8.jpg"]},"9.10":{"t":"Types of synovial joints","u":["/_blob/18b824e7fef40a82bae747ed29fb3269","figures/fig-9-10.jpg"]},"9.12":{"t":"Movements of the body, part 1","u":["/_blob/54dec668b1ec4311abc9a3b1f2844446","figures/fig-9-12.jpg"]},"9.13":{"t":"Movements of the body, part 2","u":["/_blob/15e17b7bbf936a40b05872510c83543a","figures/fig-9-13.jpg"]},"9.14":{"t":"Atlantoaxial joint","u":["/_blob/9f0202c7242a9d5412aa3b6f5f2665e4","figures/fig-9-14.jpg"]},"9.15":{"t":"Temporomandibular joint","u":["/_blob/2f577963909d4775583ecd2583827045","figures/fig-9-15.jpg"]},"9.16":{"t":"Glenohumeral (shoulder) joint","u":["/_blob/1de67f8dd2c7e6cdfa5320a34c6058de","figures/fig-9-16.jpg"]},"9.17":{"t":"Elbow joint","u":["/_blob/762c4116416f69d2c65ba5dd671697bb","figures/fig-9-17.jpg"]},"9.18":{"t":"Hip joint","u":["/_blob/59534611bb145240d49f1f924b24bb82","figures/fig-9-18.jpg"]},"9.19":{"t":"Knee joint","u":["/_blob/8ecb4aecf46c17cc7acf012636f6f3ed","figures/fig-9-19.jpg"]},"9.21":{"t":"Ankle and foot ligaments","u":["/_blob/29b84372c43eb55d601b13a8025e4463","figures/fig-9-21.jpg"]}};
 const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19","9.6","9.15"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25","9.14"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"],"jclass":["9.8","9.5","9.7"],"jtypes":["9.10"],"armmove":["9.12","9.13","9.16","9.17"],"legmove":["9.12","9.13","9.18","9.19","9.21"]};
 const figImgs={}, figIdx={};
-let figBtn=null, diagZoom=false;
+let figBtn=null, diagZoom=false, diagPlaced=false;
 /* Tap a text panel (info box or note) to pop it out larger; pinch to move it, two hands to stretch it; tap again to put it back. */
 function makePoppable(el,out){
   el.classList.add('clickable'); el.dataset.click='';
@@ -1431,7 +1502,7 @@ function popPanel(el,on){
 }
 /* Tap the diagram to bring it forward at nearly twice the size; tap again to put it back. */
 function zoomDiagram(on){
-  diagZoom=on===undefined?!diagZoom:on;
+  diagZoom=on===undefined?!diagZoom:on; if(!diagZoom) diagPlaced=false;
   const o=diagramPanel.object3D, p0=o.position.clone(), r0=o.rotation.y, s0=o.scale.x;
   const p1=diagZoom?new THREE.Vector3(-.18,1.5,.32):new THREE.Vector3(-.5,1.45,0), r1=diagZoom?0:18*Math.PI/180, s1=diagZoom?1.8:1;
   o.rotation.x=0; o.rotation.z=0;
@@ -1495,10 +1566,11 @@ function selectStructure(i){
 }
 function diagramClick(ev){
   if(ev.target!==diagramPanel) return;
-  const I=ev.detail&&ev.detail.intersection, uv=I&&I.uv; if(!uv){ zoomDiagram(); return; }
+  if(performance.now()-(GRAB.lastRelease||0)<900) return;
+  const I=ev.detail&&ev.detail.intersection, uv=I&&I.uv; if(!uv){ if(!diagPlaced) zoomDiagram(); return; }
   const W=900, H=900*.68/.8, x=uv.x*W, y=(1-uv.y)*H;
   const h=diagHits.find(r=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h);
-  if(h) selectStructure(h.i); else if(y>100&&y<110+H*.5) zoomDiagram();
+  if(h) selectStructure(h.i); else if(y>100&&y<110+H*.5&&!diagPlaced) zoomDiagram();
 }
 
 /* =====================================================================
@@ -1509,7 +1581,7 @@ function diagramClick(ev){
 const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
 const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
 const NET_APP='steinst2/bone1vr';
-const APP_BUILD=20;
+const APP_BUILD=21;
 // Self-update: on GitHub Pages, check version.json (never cached) and reload into the newer build, so a saved bookmark always opens the newest version.
 function checkUpdate(){
   if(!/github\.io$/.test(location.hostname)||NET.role||(scene&&scene.is&&scene.is('ar-mode'))) return;
@@ -1890,6 +1962,7 @@ AFRAME.registerComponent('app',{
     };
     if(this.el.hasLoaded) start(); else this.el.addEventListener('loaded',start);
     this.el.addEventListener('enter-vr',()=>{ $('ui').classList.add('min');
+      if(this.el.is('ar-mode')){ document.querySelectorAll('a-sky,#floor').forEach(x=>x.object3D.visible=false); this.el.object3D.background=null; try{ this.el.renderer.setClearAlpha(0); }catch(e){} }
       setTimeout(()=>{ placeHere(true); try{ const rs=this.el.renderer.xr.getReferenceSpace(); rs&&rs.addEventListener&&rs.addEventListener('reset',()=>setTimeout(()=>placeHere(true),150)); }catch(e){} },700); });
   },
   tick(t,dt){
@@ -1960,7 +2033,7 @@ AFRAME.registerComponent('app',{
   <details>
     <summary>Using it on the Quest 3</summary>
     <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
-    <p><b>Hands:</b> no laser: point your index finger at a bone (a hand's length away) to light it up and see its name; pinch to select it or press a button, or poke buttons with your fingertip. Reach into the skeleton and make a fist to take out the bone at your hand; turn your hand to look at it. Grab the red ring to move the whole model; grab the ring with both hands and pull apart to enlarge it, or twist to turn it. While holding a bone, a fist with your other hand pulled apart enlarges it. Put your hand on the figure, a text box or a name card and make a fist to move it.<br><b>Controllers:</b> short laser; trigger presses buttons; grip grabs (reach in for a bone, the ring for the whole model); thumbstick moves a held thing closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
+    <p><b>Hands:</b> no laser: point your index finger at a bone (a hand's length away) to light it up and see its name; pinch to select it or press a button, or poke buttons with your fingertip. Reach into the skeleton and make a fist to take out the bone at your hand; turn your hand to look at it. Grab the red ring to move the whole model; grab the ring with both hands and pull apart to enlarge it, or twist to turn it. While holding a bone, a fist with your other hand pulled apart enlarges it. Put your hand on the figure, a text box or a name card and make a fist to move it. Your hand outline turns orange when a fist would grab something; the orange bars under panels and the red ring light up too. Turn your left palm toward your face for the wrist menu (views, Recenter, Reset, Home, text size); press with your right fingertip.<br><b>Controllers:</b> short laser (a short buzz when you grab); trigger presses buttons; grip grabs (reach in for a bone, the ring for the whole model); thumbstick moves a held thing closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
     <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
     <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. On a Quest, the app opens its camera by itself: students just look at the QR code (click it to show it large on the projector) and they join. The first time, each headset asks to allow its cameras. Students can also press Scan to join, or Join class and type the 4-digit code. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
   </details>
@@ -1968,7 +2041,7 @@ AFRAME.registerComponent('app',{
 <dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
 <div id="toast" role="status"></div>
 
-<a-scene id="scene" xr-mode-ui="XRMode: xr" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30; interval: 33" loading-screen="enabled: false" app>
+<a-scene id="scene" xr-mode-ui="XRMode: ar" webxr="optionalFeatures: hand-tracking, anchors" renderer="antialias: true; colorManagement: true" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30; interval: 33" loading-screen="enabled: false" app>
   <a-sky color="#201d26" hide-on-enter-ar></a-sky>
   <a-entity light="type: ambient; intensity: 0.75"></a-entity>
   <a-entity light="type: directional; intensity: 1.2" position="1 3 2"></a-entity>
@@ -1976,8 +2049,8 @@ AFRAME.registerComponent('app',{
   <a-entity id="floor" geometry="primitive: circle; radius: 3" material="color: #2a2631" rotation="-90 0 0" hide-on-enter-ar></a-entity>
   <a-entity id="rig">
     <a-entity id="cam" camera position="-0.28 1.55 0.38" look-controls="pointerLockEnabled: false" wasd-controls="acceleration: 18"></a-entity>
-    <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: left" hand-grab="hand: left"></a-entity>
-    <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: right" hand-grab="hand: right"></a-entity>
+    <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: left" hand-grab="hand: left" hand-ghost wrist-menu></a-entity>
+    <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-ray="hand: right" hand-grab="hand: right" hand-ghost></a-entity>
     <a-entity laser-controls="hand: right; model: false" hand-grab="hand: right; controller: true" raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
     <a-entity laser-controls="hand: left; model: false" hand-grab="hand: left; controller: true" raycaster="objects: .clickable; far: .6; interval: 33; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
   </a-entity>
