@@ -16,6 +16,10 @@
           }
         }
       }
+    },
+    "nettest": {
+      ".read": true,
+      ".write": true
     }
   }
 }
