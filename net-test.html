@@ -56,6 +56,14 @@
   </section>
 
   <section>
+    <h2>3b. Firebase live test (optional)</h2>
+    <p class="hint">Paste your Realtime Database address (looks like https://something-default-rtdb.firebaseio.com). Run this on both devices with the same room code. It uses plain HTTPS only.</p>
+    <label>Database address<input id="fbUrl" placeholder="https://….firebaseio.com" style="min-width:340px"></label>
+    <button id="fbBtn">Start Firebase test</button>
+    <p id="fbOut" class="big"></p>
+  </section>
+
+  <section>
     <h2>4. Send me the results</h2>
     <button id="copyBtn" class="alt">Copy results</button>
     <pre id="log"></pre>
@@ -130,6 +138,25 @@ $('udpBtn').onclick = async () => {
   for(const [n,u] of svcs){ const r=await reach(u); out.push(`${n} ${r.ok?'✓':'✗'}`); log(`${n}: ${r.ok?'reachable · '+r.ms+' ms':'blocked or down'}`); }
   $('udpOut').textContent=`UDP ${st.udp?'✓':'✗'} · `+out.join(' · '); $('udpOut').className='big '+(st.udp?'ok':'wait');
   $('udpBtn').disabled=false;
+};
+
+/* ---------- 3b. Firebase Realtime Database over HTTPS (REST + server-sent events) ---------- */
+$('fbBtn').onclick = async () => {
+  const base=$('fbUrl').value.trim().replace(/\/+$/,''), code=$('room').value.trim(), name=$('name').value.trim()||'Device';
+  if(!/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(base)){ alert('Paste the database address from the Firebase console.'); return; }
+  const path=`${base}/nettest/room-${code}`; const me=Math.random().toString(36).slice(2,8); const seen={};
+  $('fbOut').textContent='Connecting…'; $('fbOut').className='big wait'; log(`\n— Firebase test · room ${code} —`);
+  try {
+    const t0=performance.now(); const r=await fetch(`${path}/${me}.json`,{method:'PUT',body:JSON.stringify({name,t:Date.now()})});
+    if(!r.ok) throw new Error('write refused ('+r.status+')');
+    log(`Firebase write: ok · ${Math.round(performance.now()-t0)} ms`);
+  } catch(e){ $('fbOut').textContent='Firebase blocked or not set up: '+e.message; $('fbOut').className='big bad'; log('Firebase write failed: '+e.message); return; }
+  const es=new EventSource(`${path}.json`);
+  es.addEventListener('put', ev=>{ try{ const d=JSON.parse(ev.data); const all=d.path==='/'?(d.data||{}):{[d.path.slice(1)]:d.data};
+    for(const k in all){ if(k!==me&&all[k]&&!seen[k]){ seen[k]=1; const lag=Date.now()-all[k].t; log(`Firebase: saw "${all[k].name}"`); } }
+    const others=Object.keys(seen).length; $('fbOut').textContent= others?`Firebase works: connected to ${others} other device${others>1?'s':''}`:'Firebase reachable. Waiting for the other device…'; $('fbOut').className='big '+(others?'ok':'wait'); }catch{} });
+  es.onerror=()=>{ if(es.readyState===2){ $('fbOut').textContent='Firebase live updates blocked'; $('fbOut').className='big bad'; log('Firebase live stream blocked'); } };
+  setInterval(()=>fetch(`${path}/${me}.json`,{method:'PATCH',body:JSON.stringify({t:Date.now()})}).catch(()=>{}),4000);
 };
 
 /* ---------- 3. peer connection ---------- */
