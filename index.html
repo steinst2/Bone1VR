@@ -691,6 +691,7 @@ function realBuild(g,key){
   });
   e.addEventListener('model-error',ev=>{ if(ev.target!==e) return; if(++ui<D.urls.length) e.setAttribute('gltf-model',`url(${D.urls[ui]})`); else toast('Could not load the model for this module'); });
   e.addEventListener('click',ev=>{ const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; if(obj&&obj.userData.lab) pbPin(e,obj); });
+  e.addEventListener('mousedown',ev=>{ if(!g.pullMode) return; const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; const n=obj&&obj.userData.node; if(n&&e.groups[n]) pullStart(g,n,ev); });
   if(key==='c1c2') e.addEventListener('mousedown',ev=>{
     const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object;
     if(!obj||!g.pivot||obj.userData.node!=='atlas') return;
@@ -709,7 +710,7 @@ function realBuild(g,key){
   });
 }
 function realExplode(g,on){
-  const e=g.e; if(!e||!e.ready) return;
+  const e=g.e; if(!e||!e.ready) return; if(on&&g.pulled&&Object.keys(g.pulled).length) pullRestoreAll(g);
   const from=g.k, to=on?1:0;
   tween(1100,p=>{ g.k=from+(to-from)*ease(p);
     for(const n in e.groups){ const G=e.groups[n]; G.meshes.forEach(m=>{ if(m.userData.base) m.position.copy(m.userData.base).addScaledVector(G.dir,g.k); }); }
@@ -734,6 +735,7 @@ function realPaths(g,on){ const e=g.e; if(!e||!e.ready) return; if(on&&g.k) { st
 function realReset(g){
   const e=g.e; if(!e||!e.ready) return;
   const id=e.key;
+  pullRestoreAll(g); g.pullMode=false;
   state.tools={}; if(g.k){ g.k=0; realExplode(g,false); }
   realColor(g,null); realPins(g,false); realTags(g,false); if(e.paths) realPaths(g,false); if(g.jt){ for(const n in g.jt){ g.ang[n]={x:0,y:0,z:0,a:0}; jApply(g,n); } }
   e.object3D.rotation.set(id==='c1c2'?.6:id==='vert'?1.0:id==='foot'?.45:0,0,0);
@@ -753,6 +755,58 @@ function animAtlas(g,to){ const from=g.angle; tween(700,p=>setAtlas(g,from+(to-f
 function liftAtlas(g,on){ if(!g.pivot) return; const y0=g.pivot.position.y, y1=g.pivotBase.y+(on?.022:0); tween(700,p=>{ g.pivot.position.y=y0+(y1-y0)*ease(p); }); note(on?'Atlas lifted off the axis: you can see the dens it pivots around.':'Atlas back in place on the axis.'); }
 function inferiorView(g,on){ const e=g.e; if(!e) return; const r=e.object3D.rotation, x0=r.x, x1=on?-Math.PI/2:0; tween(800,p=>{ r.x=x0+(x1-x0)*ease(p); }); note(on?'Inferior view: front of the skull at the top. Landmarks and Trace pathways work best here.':'Anterior view.'); }
 function pinSet(set,label,msg){ return {k:'ps_'+set,label,toggle:true,fn:(g,on)=>{ for(const k in state.tools) if(k.startsWith('ps_')&&k!=='ps_'+set) state.tools[k]=false; state.tools.pins=on; realPins(g,on,set); realTags(g,!!state.tools.tags); if(on) note(msg); syncToolButtons(); }}; }
+
+/* ---- Pull out a bone: drag one bone free, then put it back near its outline (or Reset) ---- */
+const PULL_TOOL={k:'pull',label:'Pull out bones',toggle:true,fn:(g,on)=>pullMode(g,on)};
+function pullMode(g,on){
+  g.pullMode=on; g.pulled=g.pulled||{};
+  if(on){ if(g.k){ realExplode(g,false); state.tools.explode=false; } g.removeAttribute('grabbable'); g.removeAttribute('obb-collider');
+    note('Point at a bone, then pinch (or click and hold) and drag it out. It shows its own tag and landmarks. Bring it back to its faint outline to snap it in, or press Reset.'); }
+  else { pullRestoreAll(g); setTimeout(()=>g.setAttribute('grabbable',''),50); }
+  syncToolButtons();
+}
+function pullStart(g,node,ev){
+  const e=g.e, G=e.groups[node], t=e.tags.find(t=>t.node===node); if(!G||!t) return;
+  let P=g.pulled[node];
+  if(!P){
+    e.object3D.updateMatrixWorld(true); const carrier=new THREE.Object3D(); carrier.position.copy(e.o.worldToLocal(e.object3D.localToWorld(t.base.clone()))); e.o.add(carrier); e.o.updateMatrixWorld(true);
+    const items=[]; const take=o=>{ items.push({o,parent:o.parent,pos:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()}); carrier.attach(o); };
+    const ghosts=G.meshes.map(m=>{ const gh=new THREE.Mesh(m.geometry,new THREE.MeshBasicMaterial({color:0xf2a65a,transparent:true,opacity:.38,depthWrite:false})); gh.position.copy(m.position); gh.quaternion.copy(m.quaternion); gh.scale.copy(m.scale); gh.raycast=NORAY; m.parent.add(gh); return gh; });
+    G.meshes.forEach(take); take(t.object3D); t.object3D.visible=true;
+    e.pins.filter(p=>p.grp===node).forEach(p=>{ take(p.object3D); setVis(p,true); setRay(p.object3D,true); take(p.tagEl.object3D); p.tagEl.object3D.visible=true; });
+    P=g.pulled[node]={node,carrier,home:carrier.position.clone(),items,ghosts,t};
+    refreshRays();
+  }
+  const src=ev.detail.cursorEl, ray0=rayOf(src); if(!ray0) return;
+  const cw=new THREE.Vector3(); P.carrier.getWorldPosition(cw); const dist=cw.distanceTo(ray0.origin);
+  const wrist=src&&src.components['hand-tracking-controls']&&src.components['hand-tracking-controls'].wristObject3D;
+  const wq0=wrist?wrist.getWorldQuaternion(new THREE.Quaternion()):null, cq0=P.carrier.getWorldQuaternion(new THREE.Quaternion());
+  const cam=$('cam'); cam.setAttribute('look-controls','enabled',false);
+  const move=r=>{ const w=r.origin.clone().addScaledVector(r.direction,dist); P.carrier.position.copy(e.o.worldToLocal(w));
+    if(wrist){ const d=wrist.getWorldQuaternion(new THREE.Quaternion()).multiply(wq0.clone().invert()); const pq=P.carrier.parent.getWorldQuaternion(new THREE.Quaternion()).invert(); P.carrier.quaternion.copy(pq.multiply(d.multiply(cq0))); } };
+  e.dragTick=move;
+  const iv=setInterval(()=>{ if(src&&src.components&&!src.components['hand-ray']){ const r=rayOf(src); r&&move(r); } },16);
+  const stop=()=>{ e.dragTick=null; cam.setAttribute('look-controls','enabled',true); clearInterval(iv); scene.removeEventListener('mouseup',stop); window.removeEventListener('mouseup',stop); pullEnd(g,P); };
+  scene.addEventListener('mouseup',stop); window.addEventListener('mouseup',stop);
+}
+function pullEnd(g,P){
+  const o=g.e.o, near=o.localToWorld(P.carrier.position.clone()).distanceTo(o.localToWorld(P.home.clone()))<.04, ang=2*Math.acos(Math.min(1,Math.abs(P.carrier.quaternion.w)))*180/Math.PI;
+  const name=P.t?(REAL[g.e.key].labels||{})[P.node]||prettyBone(P.node):P.node;
+  if(near&&ang<50){
+    const p0=P.carrier.position.clone(), q0=P.carrier.quaternion.clone(), qi=new THREE.Quaternion();
+    tween(350,p=>{ const k=ease(p); P.carrier.position.lerpVectors(p0,P.home,k); P.carrier.quaternion.copy(q0).slerp(qi,k); },()=>{ pullRestore(g,P);
+      const left=Object.keys(g.pulled).length; note(left?`${name} is back in place. ${left} bone${left>1?'s':''} still out.`:`${name} is back in place. Model complete!`); });
+  } else note(`${name} is out. Bring it back to its outline to snap it in, or press Reset.`);
+}
+function pullRestore(g,P){
+  P.items.forEach(it=>{ it.parent.add(it.o); it.o.position.copy(it.pos); it.o.quaternion.copy(it.q); it.o.scale.copy(it.s); });
+  P.ghosts.forEach(gh=>gh.parent&&gh.parent.remove(gh)); P.carrier.parent&&P.carrier.parent.remove(P.carrier);
+  P.t.object3D.visible=!!state.tools.tags&&!state.tools.pins;
+  g.e.pins.filter(p=>p.grp===P.node).forEach(p=>{ const v=!!state.tools.pins; setVis(p,v); setRay(p.object3D,v); p.tagEl.object3D.visible=v&&!!state.tools.tags; });
+  delete g.pulled[P.node]; refreshRays();
+}
+function pullRestoreAll(g){ if(!g.pulled) return; Object.values(g.pulled).forEach(P=>pullRestore(g,P)); }
+
 const PINS_TOOL={k:'pins',label:'Landmarks',toggle:true,fn:(g,on)=>{ realPins(g,on); realTags(g,!!state.tools.tags); }};
 const TAGS_TOOL={k:'tags',label:'Name tags',toggle:true,fn:(g,on)=>realTags(g,on)};
 
@@ -782,18 +836,21 @@ builders.foot=g=>realBuild(g,'foot');
 tools.leg=[
   {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ realExplode(g,on); note(on?'Exploded leg: every bone from the hip bone to the toes pulled apart along the limb.':'Assembled right leg.'); }},
   {k:'reg',label:'Color regions',toggle:true,fn:(g,on)=>{ realColor(g,on?'regions':null); if(on) note('Gold hip bone, blue thigh (femur and patella), green leg (tibia and fibula), orange tarsals, purple metatarsals, pink phalanges.'); }},
-  PINS_TOOL, TAGS_TOOL
+  PINS_TOOL, TAGS_TOOL,
+  PULL_TOOL
 ];
 tools.foot=[
   {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ realExplode(g,on); note(on?'Exploded foot: all 26 bones separated.':'Assembled right foot.'); }},
   {k:'rows',label:'Color tarsals',toggle:true,fn:(g,on)=>{ realColor(g,on?'rows':null); if(on) note('Gold: talus and calcaneus (back of the foot). Orange: navicular, cuboid and 3 cuneiforms. Purple metatarsals, pink phalanges.'); }},
   {k:'tars',label:'Tarsals only',toggle:true,fn:(g,on)=>{ realHide(g,'tarsals',on); note(on?'Only the 7 tarsals are showing.':'Whole foot back.'); }},
-  PINS_TOOL, TAGS_TOOL
+  PINS_TOOL, TAGS_TOOL,
+  PULL_TOOL
 ];
 tools.arm=[
   {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ realExplode(g,on); note(on?'Exploded arm: every bone from the clavicle to the fingertips pulled apart along the limb.':'Assembled right arm.'); }},
   {k:'reg',label:'Color regions',toggle:true,fn:(g,on)=>{ realColor(g,on?'regions':null); if(on) note('Gold girdle, blue arm (humerus), green forearm, orange carpals, purple metacarpals, pink phalanges.'); }},
-  PINS_TOOL, TAGS_TOOL
+  PINS_TOOL, TAGS_TOOL,
+  PULL_TOOL
 ];
 builders.vert=g=>realBuild(g,'vert');
 tools.spine=[
@@ -802,11 +859,13 @@ tools.spine=[
   {k:'rt',label:'Rib types',toggle:true,fn:(g,on)=>{ if(on){ state.tools.reg=false; } realColor(g,on?'ribtypes':null); if(on) note('Gold true ribs 1–7 (vertebrosternal). Blue false ribs 8–10 (vertebrochondral). Red floating ribs 11–12 (vertebral).'); }},
   {k:'ribs',label:'Hide ribs',toggle:true,fn:(g,on)=>{ realHide(g,'ribs',on); note(on?'Ribs, cartilages and sternum hidden: the column alone.':'Thoracic cage back.'); }},
   {k:'discs',label:'Hide discs',toggle:true,fn:(g,on)=>realHide(g,'discs',on)},
-  PINS_TOOL, TAGS_TOOL
+  PINS_TOOL, TAGS_TOOL,
+  PULL_TOOL
 ];
 tools.vert=[
   {k:'reg',label:'Color regions',toggle:true,fn:(g,on)=>{ realColor(g,on?'regions':null); }},
-  PINS_TOOL, TAGS_TOOL
+  PINS_TOOL, TAGS_TOOL,
+  PULL_TOOL
 ];
 builders.skull=g=>realBuild(g,'skull');
 builders.c1c2=g=>realBuild(g,'c1c2');
@@ -820,7 +879,8 @@ tools.skull=[
   pinSet('proc','Processes','Processes and condyles: where bones project, join or anchor muscles.'),
   pinSet('assoc','Hyoid & ossicles','The hyoid bone in the neck, and where the ear ossicles sit inside the temporal bone (not modeled).'),
   TAGS_TOOL,
-  {k:'paths',label:'Trace pathways',toggle:true,fn:(g,on)=>{ realPaths(g,on); if(on) note('Yellow = nerves, red = arteries, blue = veins. Jugular foramen pathways are placed approximately.'); }}
+  {k:'paths',label:'Trace pathways',toggle:true,fn:(g,on)=>{ realPaths(g,on); if(on) note('Yellow = nerves, red = arteries, blue = veins. Jugular foramen pathways are placed approximately.'); }},
+  PULL_TOOL
 ];
 tools.c1c2=[
   {k:'l',label:'Turn left 40°',fn:g=>animAtlas(g,40)},
@@ -834,7 +894,8 @@ tools.carpals=[
   {k:'explode',label:'Explode',toggle:true,fn:(g,on)=>{ realExplode(g,on); note(on?'Carpals floating free. Proximal row: Sally Left The Party; distal row: To Take Cathy Home.':'Assembled right wrist.'); }},
   {k:'rows',label:'Color rows',toggle:true,fn:(g,on)=>{ realColor(g,on?'rows':null); if(on) note('Orange = proximal row (meets the radius). Blue = distal row (meets the metacarpals).'); }},
   TAGS_TOOL,
-  {k:'only',label:'Carpals only',toggle:true,fn:(g,on)=>{ const e=g.e; if(!e||!e.ready) return; for(const n in e.groups){ if(PROX.has(n)||DIST.has(n)) continue; e.groups[n].meshes.forEach(m=>{ m.visible=!on; m.raycast=on?NORAY:THREE.Mesh.prototype.raycast; }); } e.tags.forEach(t=>{ if(!PROX.has(t.node)&&!DIST.has(t.node)) t.object3D.visible=!on&&!!state.tools.tags; }); }}
+  {k:'only',label:'Carpals only',toggle:true,fn:(g,on)=>{ const e=g.e; if(!e||!e.ready) return; for(const n in e.groups){ if(PROX.has(n)||DIST.has(n)) continue; e.groups[n].meshes.forEach(m=>{ m.visible=!on; m.raycast=on?NORAY:THREE.Mesh.prototype.raycast; }); } e.tags.forEach(t=>{ if(!PROX.has(t.node)&&!DIST.has(t.node)) t.object3D.visible=!on&&!!state.tools.tags; }); }},
+  PULL_TOOL
 ];
 
 const PELVIS={"female":{"urls":["/_blob/e522d6172311159d8e884bec6e67301f","models/pelvis-female.glb"],"center":[-0.0086,0.0589,-0.0911],"arch":{"apex":[-0.0084,-0.0185,-0.0387],"arms":[[0.0667,-0.0585,-0.0387],[-0.0765,-0.0585,-0.0387]],"deg":122},"marks":[{"name":"Left acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[0.0968,0.0328,-0.0741],"g":"ilium_L"},{"name":"Left obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[0.0416,-0.0032,-0.0606],"g":"pubis_L"},{"name":"Left iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[0.111,0.164,-0.0941],"g":"ilium_L"},{"name":"Left anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[0.1196,0.0925,0.0003],"g":"ilium_L"},{"name":"Left ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[0.0504,-0.0454,-0.0914],"g":"ischium_L"},{"name":"Left sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[0.0436,0.0933,-0.1343],"g":"sacrum"},{"name":"Right acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[-0.1136,0.0322,-0.0738],"g":"ilium_R"},{"name":"Right obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[-0.0599,-0.0037,-0.0604],"g":"pubis_R"},{"name":"Right iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[-0.1188,0.1647,-0.0979],"g":"ilium_R"},{"name":"Right anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[-0.1459,0.0957,-0.0059],"g":"ilium_R"},{"name":"Right ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[-0.0663,-0.0468,-0.0928],"g":"ischium_R"},{"name":"Right sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[-0.0617,0.0996,-0.1258],"g":"sacrum"},{"name":"Pubic symphysis","info":"Fibrocartilage pad joining the two pubic bones at the front.","p":[-0.0085,-0.0076,-0.0348],"g":"pubis_L"},{"name":"Sacral promontory","info":"Front edge of the top of the sacrum; the back of the pelvic brim.","p":[-0.0314,0.1167,-0.0778],"g":"sacrum"},{"name":"Pelvic inlet","info":"The opening ringed by the pelvic brim, from the promontory to the top of the symphysis.","p":[-0.0199,0.0585,-0.0544],"g":"none"}]},"male":{"urls":["/_blob/25422b3145f7fe76579d055dda2af0b2","models/pelvis-male.glb"],"center":[0.0053,0.0746,-0.0323],"arch":{"apex":[0.0036,-0.0047,0.0126],"arms":[[0.0526,-0.0447,0.0126],[-0.0462,-0.0447,0.0126]],"deg":102},"marks":[{"name":"Left acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[0.1025,0.0546,-0.0137],"g":"ilium_L"},{"name":"Left obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[0.0417,0.0065,-0.0049],"g":"pubis_L"},{"name":"Left iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[0.0996,0.1838,-0.0363],"g":"ilium_L"},{"name":"Left anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[0.1314,0.1102,0.0457],"g":"ilium_L"},{"name":"Left ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[0.0492,-0.0347,-0.0442],"g":"ischium_L"},{"name":"Left sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[0.0547,0.106,-0.0592],"g":"sacrum"},{"name":"Right acetabulum","info":"Hip socket. The ilium, ischium and pubis all meet and fuse here.","p":[-0.092,0.0437,-0.0191],"g":"ilium_R"},{"name":"Right obturator foramen","info":"Large opening between the pubis and ischium, mostly closed by a membrane in life.","p":[-0.0367,0.0072,-0.0053],"g":"pubis_R"},{"name":"Right iliac crest","info":"Top edge of the ilium; you can feel it at your hip.","p":[-0.087,0.1819,-0.0335],"g":"ilium_R"},{"name":"Right anterior superior iliac spine","info":"Front tip of the iliac crest; a key landmark for measurements.","p":[-0.1162,0.1053,0.0541],"g":"ilium_R"},{"name":"Right ischial tuberosity","info":"The sit bone: carries your weight when you sit.","p":[-0.0458,-0.0332,-0.0423],"g":"ischium_R"},{"name":"Right sacroiliac joint","info":"Where the sacrum meets the ilium.","p":[-0.0442,0.1036,-0.0591],"g":"sacrum"},{"name":"Pubic symphysis","info":"Fibrocartilage pad joining the two pubic bones at the front.","p":[0.0031,0.0085,0.0288],"g":"pubis_L"},{"name":"Sacral promontory","info":"Front edge of the top of the sacrum; the back of the pelvic brim.","p":[-0.007,0.1363,-0.0031],"g":"sacrum"},{"name":"Pelvic inlet","info":"The opening ringed by the pelvic brim, from the promontory to the top of the symphysis.","p":[-0.0007,0.0779,0.0187],"g":"none"}]}};
