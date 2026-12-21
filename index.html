@@ -41,6 +41,7 @@ dialog#credits a{color:var(--acc)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1d1a17;color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:opacity .25s;z-index:20;pointer-events:none}
 #toast.show{opacity:1}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
+#netQR.bigqr{position:fixed;inset:5vh 0 0 0;margin:auto;width:min(80vh,80vw);height:min(80vh,80vw);z-index:50;cursor:zoom-out;box-shadow:0 0 0 100vmax #000c;image-rendering:pixelated}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/aframe@1.7.0/dist/aframe.min.js"></script>
 <script>
@@ -1080,11 +1081,13 @@ function buildDashboard(){
   menuRoot=ent(stage,{position:'0 1.45 0'});
   panel(menuRoot,.9,.2,'0 .2 0',(c,W,H)=>{ c.fillStyle='#fff'; c.textAlign='center'; c.font='800 92px system-ui, sans-serif'; c.fillText('Skeleton lecture',W/2,H*.5); c.font='500 46px system-ui, sans-serif'; c.fillStyle='#e8dccb'; c.fillText('Choose a mode',W/2,H*.85); },800);
   button(menuRoot,{label:'Start lecture',w:.4,h:.1,pos:'0 0 0',onClick:()=>setPhase('teach')});
-  button(menuRoot,{label:'Credits',w:.18,h:.07,pos:'0 -.13 0',onClick:()=>showCredits(true)});
+  if(URLP.get('c')&&URLP.get('h')) button(menuRoot,{label:`Join class ${URLP.get('c')}`,w:.4,h:.1,pos:'0 -.12 0',onClick:()=>{ if(URLP.get('s')) joinClass(URLP.get('c'),URLP.get('s'),URLP.get('h')); else showKeypad(true); }});
+  button(menuRoot,{label:'Credits',w:.18,h:.07,pos:'.33 -.12 0',onClick:()=>showCredits(true)});
   // teaching root
   teachRoot=ent(stage,{}); teachRoot.object3D.visible=false;
   const title=panel(teachRoot,1.3,.1,'0 1.93 -.05',(c,W,H)=>{ const m=MODULES[state.module]; c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,m.title,W-20,64,800); c.fillText(m.title,W/2,H/2); },700);
   teachRoot.titleEl=title;
+  netPanel=panel(teachRoot,.5,.05,'0 2.01 -.05',(c,W,H)=>{ if(!netText) return; rr(c,4,4,W-8,H-8,H*.4); c.fillStyle=NET.teacherSeen?'#2e7d4fe6':'#1d1a17e6'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,netText,W-30,Math.round(H*.5),700); c.fillText(netText,W/2,H/2); },700); netPanel.object3D.visible=false;
   diagramPanel=panel(teachRoot,.8,.68,'-.5 1.45 0',drawDiagram,1800);
   diagramPanel.setAttribute('rotation','0 18 0');
   diagramPanel.classList.add('clickable'); diagramPanel.addEventListener('click',diagramClick);
@@ -1203,12 +1206,13 @@ function clearStructHL(){ if(!selTargets) return; const T=selTargets; T.meshes.f
   T.pins.forEach(p=>{ const v=!!state.tools.pins; setVis(p,v); setRay(p.object3D,v); p.tagEl.object3D.visible=v&&!!state.tools.tags; });
   T.tags.forEach(t=>t.object3D.visible=!!state.tools.tags&&!state.tools.pins); selTargets=null; }
 function selectStructure(i){
-  clearStructHL(); if(selStruct===i){ selStruct=-1; redraw(diagramPanel); return; }
+  clearStructHL(); if(selStruct===i){ selStruct=-1; redraw(diagramPanel); netPush(); return; }
   selStruct=i; const text=MODULES[state.module].structures[i], T=findTargets(text); selTargets=T;
   T.meshes.forEach(m=>glow(m,0x9a4a00)); T.parts.forEach(el=>glow(el.object3D,0x9a4a00));
   T.pins.forEach(p=>{ setVis(p,true); setRay(p.object3D,true); p.tagEl.object3D.visible=true; });
   if(!T.pins.length) T.tags.forEach(t=>t.object3D.visible=true);
   const n=T.meshes.length+T.pins.length+T.parts.length;
+  netPush();
   note(n?`${text}: lit up on the model${T.pins.length?' (pins mark the landmarks)':''}.`:`${text}: not marked on this model. Use the figure, or point at the model to explore.`);
   redraw(diagramPanel);
 }
@@ -1219,8 +1223,107 @@ function diagramClick(ev){
   const h=diagHits.find(r=>x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h);
   if(h) selectStructure(h.i); else if(y>100&&y<110+H*.5) zoomDiagram();
 }
-function debugState(){ return {MODULES,groups,state}; }
-function nextFig(){ const id=MODULES[state.module].id, L=figList(); if(L.length<2) return; figIdx[id]=((figIdx[id]||0)+1)%L.length; loadFig(curFig()); redraw(diagramPanel); }
+
+/* =====================================================================
+   CLASS SYNC (whole class follows the teacher's laptop)
+   Peer-to-peer with Trystero. The teacher's laptop is the verified room admin:
+   only it can change the shared "lesson" state. No accounts, no student names.
+   ===================================================================== */
+const NET={room:null,role:null,lesson:null,code:null,cls:null,tid:null,pulse:null,lastPulse:null,freeze:false,teacherSeen:false,applying:false};
+const NET_STRATS={nostr:'./net/trystero-nostr.js',mqtt:'./net/trystero-mqtt.js',torrent:'./net/trystero-torrent.js'};
+const NET_APP='steinst2/bone1vr';
+const URLP=new URLSearchParams(location.search);
+function netMod(){
+  const n=URLP.get('net');
+  // ?net=local&relay=ws://host:port uses a self-hosted relay (for example one running on a school computer)
+  if(n==='local') return import('./net/trystero-local.js').then(T=>({...T,joinRoom:(cfg,room)=>T.joinRoom({...cfg,relayConfig:{urls:[URLP.get('relay')||'ws://localhost:8790']}},room)}));
+  return import(NET_STRATS[n]||NET_STRATS.nostr);
+}
+function netRoomName(cls,code){ return `class-${cls}-${code}`; }
+function lessonSnapshot(){
+  const m=MODULES[state.module], on={};
+  (tools[m.id]||[]).forEach(t=>{ if(t.toggle&&t.k!=='pull'&&state.tools[t.k]) on[t.k]=true; });
+  return {v:Date.now(),m:m.id,on,pulse:NET.pulse,sel:selStruct,fig:figIdx[m.id]||0,freeze:NET.freeze};
+}
+function netPush(){ if(NET.role!=='teacher'||!NET.lesson||NET.applying) return; NET.lesson.set(lessonSnapshot()).catch(e=>console.warn('sync',e)); }
+function whenReady(cb,tries=60){ const g=groups[MODULES[state.module].id]; if(!g||!g.e||g.e.ready||tries<=0) return cb(); setTimeout(()=>whenReady(cb,tries-1),200); }
+function applyLesson(v){
+  if(NET.role!=='student'||!v||!v.m) return;
+  const i=MODULES.findIndex(m=>m.id===v.m); if(i<0) return;
+  NET.applying=true;
+  if(i!==state.module){ toggleSecMenu(false); setModule(i); }
+  showFreeze(!!v.freeze);
+  whenReady(()=>{
+    NET.applying=true;
+    (tools[v.m]||[]).forEach(t=>{ if(!t.toggle||t.k==='pull') return; if(!!(v.on||{})[t.k]!==!!state.tools[t.k]) runTool(t); });
+    if(v.pulse&&v.pulse.n!==NET.lastPulse){ const first=NET.lastPulse===null; NET.lastPulse=v.pulse.n; const t=(tools[v.m]||[]).find(t=>t.k===v.pulse.k); if(t&&!t.toggle&&!first) runTool(t); }
+    if((v.sel??-1)!==selStruct){ if(v.sel>=0) selectStructure(v.sel); else { clearStructHL(); selStruct=-1; redraw(diagramPanel); } }
+    if((figIdx[v.m]||0)!==(v.fig||0)){ figIdx[v.m]=v.fig||0; loadFig(curFig()); redraw(diagramPanel); }
+    NET.applying=false;
+  });
+  NET.applying=false;
+}
+function setupRoom(room){
+  NET.room=room;
+  NET.lesson=room.makeState('lesson',{v:0},{roles:'admin'});
+  room.onError&&room.onError(err=>console.warn('room error',err.code||err.message));
+  room.onPeerJoin(ctx=>{ if(NET.role==='student'&&ctx.roles&&ctx.roles.includes('admin')){ NET.teacherSeen=true; netStatus('Following your teacher'); } netCount(); });
+  room.onPeerLeave(()=>{ if(NET.role==='student'){ const t=Object.values(room.getPeers()).some(p=>(p.roles||[]).includes('admin')); if(!t){ NET.teacherSeen=false; netStatus('Lost your teacher. Reconnecting…'); } } netCount(); });
+}
+async function startTeaching(cls){
+  if(NET.room) await endSession();
+  cls=(cls||'P1').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6)||'P1';
+  const T=await netMod(), code=String(1000+Math.floor(Math.random()*9000));
+  const room=T.joinRoom({appId:NET_APP,identity:'local',use:[T.roles({selfAsAdmin:true})]},netRoomName(cls,code));
+  NET.role='teacher'; NET.cls=cls; NET.code=code; setupRoom(room);
+  const self=await room.getSelf(); NET.tid=self.userId;
+  const link=`${location.origin}${location.pathname}?c=${cls}&s=${code}&h=${encodeURIComponent(NET.tid)}`;
+  $('netBox').hidden=false; $('netCode').textContent=code; $('netCls').textContent=cls; $('netLink').href=link; $('netLink').textContent='Join link';
+  drawJoinQR(link); netCount(); netPush();
+  if(!state.phase) setPhase('teach');
+  toast(`Class ${cls} session ${code} started`);
+}
+async function joinClass(cls,code,tid){
+  if(NET.room) await endSession();
+  netStatus('Looking for your teacher…');
+  const T=await netMod();
+  const room=T.joinRoom({appId:NET_APP,identity:'none',use:[T.roles()]},`${netRoomName(cls,code)}~${tid}`);
+  NET.role='student'; NET.cls=cls; NET.code=code; NET.tid=tid; setupRoom(room); if($('classUI')) $('classUI').hidden=true;
+  NET.lesson.onChange(v=>applyLesson(v));
+  setTimeout(()=>{ const v=NET.lesson&&NET.lesson.get(); if(v&&v.m) applyLesson(v); },1500);
+  setTimeout(()=>{ if(NET.role==='student'&&!NET.teacherSeen) netStatus('Still looking for your teacher. Check the code, or ask your teacher.'); },20000);
+  setPhase('teach');
+}
+async function endSession(){ try{ NET.room&&await NET.room.leave(); }catch(e){} Object.assign(NET,{room:null,role:null,lesson:null,teacherSeen:false,freeze:false,lastPulse:null}); showFreeze(false); netStatus(''); if($('netBox')) $('netBox').hidden=true; }
+function netCount(){ if(!NET.room) return; const n=Object.keys(NET.room.getPeers()).length; if(NET.role==='teacher'&&$('netCount')) $('netCount').textContent=`${n} headset${n===1?'':'s'} connected`; }
+async function drawJoinQR(link){
+  try{ const qrcode=(await import('./net/qr.js')).default; const q=qrcode(0,'M'); q.addData(link); q.make();
+    const cv=$('netQR'), n=q.getModuleCount(), s=Math.floor(240/(n+8)); cv.width=cv.height=s*(n+8); const c=cv.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,cv.width,cv.height); c.fillStyle='#000';
+    for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) c.fillRect((k+4)*s,(r+4)*s,s,s); }catch(e){ console.warn('qr',e); }
+}
+window.netAPI={joinClass,startTeaching,endSession,NET};
+/* 3D status line and "eyes on your teacher" overlay */
+let netPanel=null, netText='', freezePanel=null;
+function netStatus(t){ netText=t; if(netPanel){ netPanel.object3D.visible=!!t; redraw(netPanel); } }
+function showFreeze(on){
+  if(!freezePanel){ const cam=$('cam'); if(!cam) return; freezePanel=panel(cam,.5,.16,'0 0 -.7',(c,W,H)=>{ rr(c,4,4,W-8,H-8,30); c.fillStyle='#e2552df2'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; fitText(c,'Eyes on your teacher',W-60,86,800); c.fillText('Eyes on your teacher',W/2,H/2); },800); }
+  freezePanel.object3D.visible=on; if(teachRoot) teachRoot.object3D.visible=!on&&state.phase==='teach'; if(holder) holder.object3D.visible=!on;
+}
+/* keypad to type the 4-digit session code in the headset */
+let padRoot=null, padCode='';
+function showKeypad(on){
+  if(!padRoot&&on){
+    padRoot=ent(menuRoot,{position:'0 -.36 .02'});
+    const disp=panel(padRoot,.36,.07,'0 .14 0',(c,W,H)=>{ rr(c,4,4,W-8,H-8,20); c.fillStyle='#1d1a17'; c.fill(); c.fillStyle='#fff'; c.textAlign='center'; c.textBaseline='middle'; c.font='800 64px system-ui, sans-serif'; c.fillText(padCode.padEnd(4,'·').split('').join(' '),W/2,H/2); },600);
+    padRoot.disp=disp;
+    ['1','2','3','4','5','6','7','8','9','⌫','0','Join'].forEach((k,i)=>button(padRoot,{label:k,w:.11,h:.07,pos:`${(i%3-1)*.12} ${.06-Math.floor(i/3)*.08} 0`,onClick:()=>{
+      if(k==='⌫') padCode=padCode.slice(0,-1); else if(k==='Join'){ if(padCode.length===4) joinClass(URLP.get('c'),padCode,URLP.get('h')); } else if(padCode.length<4) padCode+=k;
+      redraw(padRoot.disp); }}));
+  }
+  if(padRoot){ setVis(padRoot,on); padRoot.querySelectorAll('.ui').forEach(b=>b.classList.toggle('clickable',on)); refreshRays(); }
+}
+function debugState(){ return {MODULES,groups,state,sel:selStruct,frozen:!!(freezePanel&&freezePanel.object3D.visible)}; }
+function nextFig(){ const id=MODULES[state.module].id, L=figList(); if(L.length<2) return; figIdx[id]=((figIdx[id]||0)+1)%L.length; loadFig(curFig()); redraw(diagramPanel); netPush(); }
 function syncFigButton(){ if(!figBtn) return; setVis(figBtn,figList().length>1); figList().forEach(loadFig); }
 function drawDiagram(c,W,H){ const k=W/900; c.save(); c.scale(k,k); drawDiagram0(c,W/k,H/k); c.restore(); }
 function drawDiagram0(c,W,H){
@@ -1272,7 +1375,7 @@ function setModule(i,force){
   clearStructHL(); selStruct=-1;
   if(diagZoom) zoomDiagram(false);
   syncFigButton(); redraw(teachRoot.titleEl); redraw(diagramPanel);
-  refreshRays();
+  refreshRays(); NET.pulse=null; netPush();
 }
 function buildToolButtons(){
   const m=MODULES[state.module], list=tools[m.id];
@@ -1287,8 +1390,8 @@ function buildToolButtons(){
 function runTool(t){
   const g=groups[MODULES[state.module].id];
   if(glbEls[state.module]){ toast('Tools work on the placeholder model'); }
-  if(t.toggle){ state.tools[t.k]=!state.tools[t.k]; t.fn(g,state.tools[t.k]); } else t.fn(g);
-  syncToolButtons();
+  if(t.toggle){ state.tools[t.k]=!state.tools[t.k]; t.fn(g,state.tools[t.k]); } else { t.fn(g); if(NET.role==='teacher') NET.pulse={k:t.k,n:(NET.pulse?NET.pulse.n:0)+1}; }
+  syncToolButtons(); if(t.k!=='pull') netPush();
 }
 function syncToolButtons(){
   const list=tools[MODULES[state.module].id]||[];
@@ -1332,6 +1435,10 @@ AFRAME.registerComponent('app',{
       $('credClose').onclick=()=>showCredits(false);
       $('credits').addEventListener('close',()=>showCredits(false,true));
       $('minBtn').onclick=()=>{ const u=$('ui'); u.classList.toggle('min'); $('minBtn').textContent=u.classList.contains('min')?'+':'–'; };
+      $('netStart').onclick=()=>startTeaching($('clsIn').value);
+      $('netEnd').onclick=()=>endSession();
+      $('netFreeze').onclick=()=>{ NET.freeze=!NET.freeze; $('netFreeze').classList.toggle('on',NET.freeze); $('netFreeze').textContent=NET.freeze?'Release students':'Eyes on me'; netPush(); };
+      $('netQR').onclick=()=>{ const c=$('netQR'); c.classList.toggle('bigqr'); };
       $('imgIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadImage(state.module,URL.createObjectURL(f)); e.target.value=''; };
       $('glbIn').onchange=e=>{ const f=e.target.files[0]; if(f) loadGLB(state.module,URL.createObjectURL(f)); e.target.value=''; };
       setTimeout(refreshRays,100);
@@ -1371,6 +1478,16 @@ AFRAME.registerComponent('app',{
     <button id="credBtn" type="button">Credits</button>
     <button id="phTeach">Instructor teaching</button>
   </div>
+  <div id="classUI">
+    <p class="lbl">Class session (teacher laptop)</p>
+    <div class="row"><input id="clsIn" value="P1" maxlength="6" aria-label="Class code" style="width:5.5em;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc"><button id="netStart" type="button">Start class session</button></div>
+    <div id="netBox" hidden>
+      <p style="margin:.4em 0">Class <b id="netCls"></b> · session code <b id="netCode" style="font-size:1.6em;letter-spacing:.08em"></b><br><span id="netCount">0 headsets connected</span></p>
+      <canvas id="netQR" width="240" height="240" title="Click to show large for the projector" style="cursor:zoom-in;border-radius:8px"></canvas>
+      <div class="row"><a id="netLink" target="_blank" rel="noopener"></a></div>
+      <div class="row"><button id="netFreeze" type="button">Eyes on me</button><button id="netEnd" type="button">End session</button></div>
+    </div>
+  </div>
   <div id="teachUI" hidden>
     <p class="lbl">Section</p>
     <div class="row mods" id="modRow"></div>
@@ -1392,7 +1509,7 @@ AFRAME.registerComponent('app',{
     <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
     <p><b>Hands:</b> point and pinch to press a button or highlight a part, or touch a button with your fingertip. Pinch on the model to grab and turn it.<br><b>Controllers:</b> aim the laser and pull the trigger.<br><b>Place here</b> moves the whole display in front of you and anchors it to the room.</p>
     <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
-    <p>The 3D models are simple placeholders. Load your own .glb and diagram for each module with the buttons above. Part names come from the mesh names in the file.</p>
+    <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. Students scan the QR code with the headset, open the link and choose Join class. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
   </details>
 </div>
 <dialog id="credits" aria-labelledby="credTitle"><h2 id="credTitle">Credits</h2><p class="small">Models, images and code used in this app, with their licenses.</p><ul id="credList"></ul><button id="credClose" type="button">Close</button></dialog>
