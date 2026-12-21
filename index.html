@@ -43,6 +43,7 @@ dialog#credits a{color:var(--acc)}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 #netQR.bigqr{position:fixed;inset:5vh 0 0 0;margin:auto;width:min(80vh,80vw);height:min(80vh,80vw);z-index:50;cursor:zoom-out;box-shadow:0 0 0 100vmax #000c;image-rendering:pixelated}
 </style>
+<script src="sync-config.js" onerror="void 0"></script>
 <script src="https://cdn.jsdelivr.net/npm/aframe@1.7.0/dist/aframe.min.js"></script>
 <script>
 {
@@ -1083,7 +1084,8 @@ function buildDashboard(){
   menuRoot=ent(stage,{position:'0 1.45 0'});
   panel(menuRoot,.9,.2,'0 .2 0',(c,W,H)=>{ c.fillStyle='#fff'; c.textAlign='center'; c.font='800 92px system-ui, sans-serif'; c.fillText('Skeleton lecture',W/2,H*.5); c.font='500 46px system-ui, sans-serif'; c.fillStyle='#e8dccb'; c.fillText('Choose a mode',W/2,H*.85); },800);
   button(menuRoot,{label:'Start lecture',w:.4,h:.1,pos:'0 0 0',onClick:()=>setPhase('teach')});
-  if(URLP.get('c')&&URLP.get('h')) button(menuRoot,{label:`Join class ${URLP.get('c')}`,w:.4,h:.1,pos:'0 -.12 0',onClick:()=>{ if(URLP.get('s')) joinClass(URLP.get('c'),URLP.get('s'),URLP.get('h')); else showKeypad(true); }});
+  if(useFB()) button(menuRoot,{label:'Join class',w:.4,h:.1,pos:'0 -.12 0',onClick:()=>{ if(URLP.get('s')) joinClass(null,URLP.get('s'),null); else showKeypad(true); }});
+  else if(URLP.get('c')&&URLP.get('h')) button(menuRoot,{label:`Join class ${URLP.get('c')}`,w:.4,h:.1,pos:'0 -.12 0',onClick:()=>{ if(URLP.get('s')) joinClass(URLP.get('c'),URLP.get('s'),URLP.get('h')); else showKeypad(true); }});
   button(menuRoot,{label:'Credits',w:.18,h:.07,pos:'.33 -.12 0',onClick:()=>showCredits(true)});
   // teaching root
   teachRoot=ent(stage,{}); teachRoot.object3D.visible=false;
@@ -1247,7 +1249,10 @@ function lessonSnapshot(){
   (tools[m.id]||[]).forEach(t=>{ if(t.toggle&&t.k!=='pull'&&state.tools[t.k]) on[t.k]=true; });
   return {v:Date.now(),m:m.id,on,pulse:NET.pulse,sel:selStruct,fig:figIdx[m.id]||0,freeze:NET.freeze};
 }
-function netPush(){ if(NET.role!=='teacher'||!NET.lesson||NET.applying) return; NET.lesson.set(lessonSnapshot()).catch(e=>console.warn('sync',e)); }
+let fbPushT=null;
+function netPush(){ if(NET.role!=='teacher'||NET.applying) return;
+  if(NET.transport==='firebase'){ clearTimeout(fbPushT); fbPushT=setTimeout(()=>fbWrite('lesson','PATCH',lessonSnapshot(),true).catch(e=>toast('Sync write failed: '+e.message)),120); return; }
+  if(NET.lesson) NET.lesson.set(lessonSnapshot()).catch(e=>console.warn('sync',e)); }
 function whenReady(cb,tries=60){ const g=groups[MODULES[state.module].id]; if(!g||!g.e||g.e.ready||tries<=0) return cb(); setTimeout(()=>whenReady(cb,tries-1),200); }
 function applyLesson(v){
   if(NET.role!=='student'||!v||!v.m) return;
@@ -1273,7 +1278,8 @@ function setupRoom(room){
   room.onPeerLeave(()=>{ if(NET.role==='student'){ const t=Object.values(room.getPeers()).some(p=>(p.roles||[]).includes('admin')); if(!t){ NET.teacherSeen=false; netStatus('Lost your teacher. Reconnecting…'); } } netCount(); });
 }
 async function startTeaching(cls){
-  if(NET.room) await endSession();
+  if(NET.room||NET.transport) await endSession();
+  if(useFB()){ if(!FB.auth){ toast('Sign in as the teacher first'); return; } return fbStartTeaching(); }
   cls=(cls||'P1').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6)||'P1';
   const T=await netMod(), code=String(1000+Math.floor(Math.random()*9000));
   const room=T.joinRoom({appId:NET_APP,identity:'local',use:[T.roles({selfAsAdmin:true})]},netRoomName(cls,code));
@@ -1286,7 +1292,8 @@ async function startTeaching(cls){
   toast(`Class ${cls} session ${code} started`);
 }
 async function joinClass(cls,code,tid){
-  if(NET.room) await endSession();
+  if(NET.room||NET.transport) await endSession();
+  if(useFB()) return fbJoin(code);
   netStatus('Looking for your teacher…');
   const T=await netMod();
   const room=T.joinRoom({appId:NET_APP,identity:'none',use:[T.roles()]},`${netRoomName(cls,code)}~${tid}`);
@@ -1296,13 +1303,67 @@ async function joinClass(cls,code,tid){
   setTimeout(()=>{ if(NET.role==='student'&&!NET.teacherSeen) netStatus('Still looking for your teacher. Check the code, or ask your teacher.'); },20000);
   setPhase('teach');
 }
-async function endSession(){ try{ NET.room&&await NET.room.leave(); }catch(e){} Object.assign(NET,{room:null,role:null,lesson:null,teacherSeen:false,freeze:false,lastPulse:null}); showFreeze(false); netStatus(''); if($('netBox')) $('netBox').hidden=true; }
-function netCount(){ if(!NET.room) return; const n=Object.keys(NET.room.getPeers()).length; if(NET.role==='teacher'&&$('netCount')) $('netCount').textContent=`${n} headset${n===1?'':'s'} connected`; }
+async function endSession(){ try{ NET.room&&await NET.room.leave(); }catch(e){} if(NET.transport==='firebase'){ fbClear(); } Object.assign(NET,{room:null,role:null,lesson:null,teacherSeen:false,freeze:false,lastPulse:null,transport:null}); showFreeze(false); netStatus(''); if($('netBox')) $('netBox').hidden=true; }
+function netCount(){ let n; if(NET.transport==='firebase'){ const now=Date.now(); n=Object.values(FB.pres||{}).filter(p=>p&&p.t&&now-p.t<45000).length; } else { if(!NET.room) return; n=Object.keys(NET.room.getPeers()).length; } if(NET.role==='teacher'&&$('netCount')) $('netCount').textContent=`${n} headset${n===1?'':'s'} connected`; }
 async function drawJoinQR(link){
   try{ const qrcode=(await import('./net/qr.js')).default; const q=qrcode(0,'M'); q.addData(link); q.make();
     const cv=$('netQR'), n=q.getModuleCount(), s=Math.floor(240/(n+8)); cv.width=cv.height=s*(n+8); const c=cv.getContext('2d'); c.fillStyle='#fff'; c.fillRect(0,0,cv.width,cv.height); c.fillStyle='#000';
     for(let r=0;r<n;r++) for(let k=0;k<n;k++) if(q.isDark(r,k)) c.fillRect((k+4)*s,(r+4)*s,s,s); }catch(e){ console.warn('qr',e); }
 }
+
+/* ---- Firebase Realtime Database over plain HTTPS (REST writes + server-sent events). No SDK, no student accounts. ---- */
+const FBC=(()=>{ const c=Object.assign({},window.BONE1VR_FIREBASE||{}); if(URLP.get('fbdb')) c.db=URLP.get('fbdb'); if(URLP.get('fbnoauth')) c.noAuth=true; return c.db?c:null; })();
+const FB={auth:null,es:[],timers:[],base:null,lesson:null,devId:null,pres:{}};
+function useFB(){ return !!FBC && URLP.get('net')!=='p2p' && !['nostr','mqtt','torrent','local'].includes(URLP.get('net')); }
+const fbCls=()=>(FBC&&FBC.cls)||'anatomy';
+async function fbSignIn(email,pw){
+  if(FBC.noAuth){ FB.auth={token:null}; return; }
+  const r=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:pw,returnSecureToken:true})});
+  const j=await r.json(); if(!r.ok) throw new Error((j.error&&j.error.message)||'sign-in failed');
+  FB.auth={token:j.idToken,refresh:j.refreshToken,exp:Date.now()+(+j.expiresIn-120)*1000};
+}
+async function fbToken(){
+  if(!FB.auth||FBC.noAuth) return null;
+  if(Date.now()>FB.auth.exp){ const r=await fetch(`https://securetoken.googleapis.com/v1/token?key=${FBC.apiKey}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`grant_type=refresh_token&refresh_token=${encodeURIComponent(FB.auth.refresh)}`}); const j=await r.json(); if(r.ok) FB.auth={token:j.id_token,refresh:j.refresh_token,exp:Date.now()+(+j.expires_in-120)*1000}; }
+  return FB.auth.token;
+}
+async function fbWrite(path,method,data,auth){ const t=auth?await fbToken():null; const q=t?`?auth=${t}`:''; const r=await fetch(`${FB.base}/${path}.json${q}`,{method,body:JSON.stringify(data)}); if(!r.ok) throw new Error('write '+r.status); }
+function fbListen(path,onValue){
+  let val=null; const es=new EventSource(`${FB.base}/${path}.json`); FB.es.push(es);
+  const setAt=(p,d,merge)=>{ const ks=p.split('/').filter(Boolean); if(!ks.length){ val=merge?Object.assign({},val||{},d):d; return; } val=val&&typeof val==='object'?val:{}; let o=val; ks.slice(0,-1).forEach(k=>{ if(typeof o[k]!=='object'||o[k]===null) o[k]={}; o=o[k]; }); const last=ks[ks.length-1]; if(merge) o[last]=Object.assign({},o[last]||{},d); else if(d===null) delete o[last]; else o[last]=d; };
+  es.addEventListener('put',ev=>{ const m=JSON.parse(ev.data); setAt(m.path,m.data,false); onValue(val); });
+  es.addEventListener('patch',ev=>{ const m=JSON.parse(ev.data); setAt(m.path,m.data,true); onValue(val); });
+  es.onerror=()=>{ if(NET.role==='student'&&es.readyState===2) netStatus('Connection lost. Reconnecting…'); };
+  return es;
+}
+function fbClear(){ FB.es.forEach(e=>e.close()); FB.es=[]; FB.timers.forEach(clearInterval); FB.timers=[]; }
+async function fbStartTeaching(){
+  const code=String(1000+Math.floor(Math.random()*9000));
+  FB.base=`${FBC.db.replace(/\/+$/,'')}/bone1vr/${fbCls()}/${code}`;
+  NET.role='teacher'; NET.code=code; NET.cls=fbCls(); NET.transport='firebase';
+  await fbWrite('lesson','PUT',{...lessonSnapshot(),hb:{'.sv':'timestamp'}},true);
+  FB.timers.push(setInterval(()=>fbWrite('lesson/hb','PUT',{'.sv':'timestamp'},true).catch(()=>{}),15000));
+  fbListen('presence',v=>{ FB.pres=v||{}; netCount(); });
+  FB.timers.push(setInterval(netCount,5000));
+  const link=`${location.origin}${location.pathname}?s=${code}`;
+  $('netBox').hidden=false; $('netCode').textContent=code; $('netCls').textContent='Anatomy'; $('netLink').href=link; $('netLink').textContent='Join link';
+  drawJoinQR(link); netCount();
+  if(!state.phase) setPhase('teach');
+  toast(`Class session ${code} started`);
+}
+async function fbJoin(code){
+  FB.base=`${FBC.db.replace(/\/+$/,'')}/bone1vr/${fbCls()}/${code}`;
+  NET.role='student'; NET.code=code; NET.transport='firebase';
+  FB.devId=FB.devId||(()=>{ try{ let d=localStorage.getItem('bone1vr-dev'); if(!d){ d=Math.random().toString(36).slice(2,10); localStorage.setItem('bone1vr-dev',d); } return d; }catch(e){ return Math.random().toString(36).slice(2,10); } })();
+  if($('classUI')) $('classUI').hidden=true;
+  netStatus('Looking for your teacher…');
+  const beat=()=>fbWrite(`presence/${FB.devId}`,'PUT',{t:{'.sv':'timestamp'}},false).catch(()=>{});
+  beat(); FB.timers.push(setInterval(beat,15000));
+  fbListen('lesson',v=>{ if(!v){ netStatus('No class with that code yet. Check the code.'); return; } NET.teacherSeen=true; netStatus('Following your teacher'); applyLesson(v); });
+  FB.timers.push(setInterval(()=>{},60000));
+  setPhase('teach');
+}
+
 window.netAPI={joinClass,startTeaching,endSession,NET};
 /* 3D status line and "eyes on your teacher" overlay */
 let netPanel=null, netText='', freezePanel=null;
@@ -1437,6 +1498,8 @@ AFRAME.registerComponent('app',{
       $('credClose').onclick=()=>showCredits(false);
       $('credits').addEventListener('close',()=>showCredits(false,true));
       $('minBtn').onclick=()=>{ const u=$('ui'); u.classList.toggle('min'); $('minBtn').textContent=u.classList.contains('min')?'+':'–'; };
+      if(useFB()){ $('clsIn').hidden=true; if(!FBC.noAuth) $('fbSignRow').hidden=false; else FB.auth={token:null}; }
+      $('fbSign').onclick=async()=>{ try{ await fbSignIn($('fbEmail').value.trim(),$('fbPw').value); $('fbPw').value=''; $('fbSignRow').hidden=true; toast('Signed in'); }catch(e){ toast('Sign-in failed: '+e.message); } };
       $('netStart').onclick=()=>startTeaching($('clsIn').value);
       $('netEnd').onclick=()=>endSession();
       $('netFreeze').onclick=()=>{ NET.freeze=!NET.freeze; $('netFreeze').classList.toggle('on',NET.freeze); $('netFreeze').textContent=NET.freeze?'Release students':'Eyes on me'; netPush(); };
@@ -1482,6 +1545,7 @@ AFRAME.registerComponent('app',{
   </div>
   <div id="classUI">
     <p class="lbl">Class session (teacher laptop)</p>
+    <div class="row" id="fbSignRow" hidden><input id="fbEmail" type="email" placeholder="Teacher email" autocomplete="username" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><input id="fbPw" type="password" placeholder="Password" autocomplete="current-password" style="font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc;width:100%"><button id="fbSign" type="button">Sign in</button></div>
     <div class="row"><input id="clsIn" value="P1" maxlength="6" aria-label="Class code" style="width:5.5em;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #ccc"><button id="netStart" type="button">Start class session</button></div>
     <div id="netBox" hidden>
       <p style="margin:.4em 0">Class <b id="netCls"></b> · session code <b id="netCode" style="font-size:1.6em;letter-spacing:.08em"></b><br><span id="netCount">0 headsets connected</span></p>

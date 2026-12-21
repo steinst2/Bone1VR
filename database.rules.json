@@ -1,0 +1,21 @@
+{
+  "rules": {
+    "bone1vr": {
+      "$cls": {
+        "$code": {
+          ".read": true,
+          ".write": "auth != null && auth.uid === 'TEACHER_UID'",
+          "presence": {
+            "$dev": {
+              ".write": true,
+              ".validate": "newData.hasChildren(['t']) && $dev.length <= 16"
+            }
+          },
+          "teams": {
+            ".write": true
+          }
+        }
+      }
+    }
+  }
+}
