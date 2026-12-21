@@ -43,7 +43,7 @@ dialog#credits a{color:var(--acc)}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 #netQR.bigqr{position:fixed;inset:5vh 0 0 0;margin:auto;width:min(80vh,80vw);height:min(80vh,80vw);z-index:50;cursor:zoom-out;box-shadow:0 0 0 100vmax #000c;image-rendering:pixelated}
 </style>
-<script src="sync-config.js" onerror="void 0"></script>
+<script>document.write('<script src="sync-config.js?t='+Date.now()+'" onerror="void 0"><\/script>');</script>
 <script src="https://cdn.jsdelivr.net/npm/aframe@1.7.0/dist/aframe.min.js"></script>
 <script>
 {
