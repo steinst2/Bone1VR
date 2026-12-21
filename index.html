@@ -127,7 +127,7 @@ const CREDITS = [
   { what:'Female and male pelvis models (Module 5)', who:'Human Reference Atlas, HuBMAP. Created by Kristen Browne and Heidi Schlehlein; from Visible Human Project data, U.S. National Library of Medicine', license:'CC BY 4.0', link:'https://purl.humanatlas.io/ref-organ/pelvis-female', note:'Recolored, recentered and split for interaction. The coccyx in the spine model is taken from the male pelvis and fitted to the sacrum. Male model: https://purl.humanatlas.io/ref-organ/pelvis-male' },
   { what:'Skull, vertebral column, ribs and sternum, right arm, wrist and hand, and right hip bone, leg and foot bone models', who:'BodyParts3D, © The Database Center for Life Science', license:'CC BY-SA 2.1 Japan', link:'https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html', note:'Converted from STL to GLB, simplified, and the radius and ulna trimmed to their distal ends. These modified models are shared under the same license.' },
   { what:'Osteon, growth plate, long bone cutaway and joint models (sections 7.1 and 7.12)', who:'Simplified models built for this app', license:'Original work', link:null, note:'' },
-  { what:'Textbook figures in the diagram panel (Figures 6.6–8.19, as captioned)', who:'OpenStax, Anatomy and Physiology 2e (Betts et al.), Rice University', license:'CC BY 4.0', link:'https://openstax.org/books/anatomy-and-physiology-2e/pages/1-introduction', note:'Access for free at openstax.org. Images resized; otherwise unchanged.' },
+  { what:'Textbook figures in the diagram panel (Figures 6.6–9.21, as captioned)', who:'OpenStax, Anatomy and Physiology 2e (Betts et al.), Rice University', license:'CC BY 4.0', link:'https://openstax.org/books/anatomy-and-physiology-2e/pages/1-introduction', note:'Access for free at openstax.org. Images resized; otherwise unchanged.' },
   { what:'Class sync (peer-to-peer)', who:'Trystero by Dan Motzenbecker', license:'MIT License', link:'https://github.com/dmotz/trystero', note:'' },
   { what:'Teacher sign-in (laptop only)', who:'Firebase JS SDK by Google', license:'Apache License 2.0', link:'https://github.com/firebase/firebase-js-sdk', note:'' },
   { what:'Join QR code', who:'qrcode-generator by Kazuhiko Arase', license:'MIT License', link:'https://github.com/kazuhikoarase/qrcode-generator', note:'' },
@@ -254,6 +254,7 @@ function clearPin(){ if(pinnedEl) glow(pinnedEl.object3D,null); pinnedEl=null; i
 let tipData={label:null,info:'',pinned:false};
 function showInfo(label,info,pinned){
   tipData={label,info:info||'',pinned:!!pinned};
+  { const g=groups[MODULES[state.module]&&MODULES[state.module].id]; if(label&&g&&g.card&&g.card.object3D.visible&&g.cardData&&label.startsWith(g.cardData.label)) label=null; }
   if(tipPanel){ tipPanel.object3D.visible=!!label; tipPanel.classList.toggle('clickable',!!label); setRay(tipPanel.object3D,!!label); if(!label&&tipPanel.pop&&tipPanel.pop.on) popPanel(tipPanel,false); redraw(tipPanel); refreshRays(); }
   $('info').innerHTML = label ? `<b></b><span></span>` : 'Point at or click any part of the model.';
   if(label){ $('info').querySelector('b').textContent=label+(pinned?'  (pinned)':''); $('info').querySelector('span').textContent=info||''; }
@@ -711,6 +712,7 @@ function realBuild(g,key){
   });
   e.addEventListener('model-error',ev=>{ if(ev.target!==e) return; if(++ui<D.urls.length) e.setAttribute('gltf-model',`url(${D.urls[ui]})`); else toast('Could not load the model for this module'); });
   e.addEventListener('click',ev=>{ const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; if(obj&&obj.userData.lab) pbPin(e,obj); });
+  e.addEventListener('click',ev=>{ if(!PULLABLE.has(key)&&key!=='shapes'&&key!=='c1c2') return; const obj=ev.detail&&ev.detail.intersection&&ev.detail.intersection.object; const n=obj&&obj.userData.node; if(n&&e.groups[n]&&!(g.pulled&&g.pulled[n])) focusBone(g,n); });
   // Pull out a bone: pinch (or press) on it and move a little; a quick pinch just names it
   e.addEventListener('mousedown',ev=>{
     if(!PULLABLE.has(key)) return;
@@ -765,7 +767,7 @@ function realPaths(g,on){ const e=g.e; if(!e||!e.ready) return; if(on&&g.k) { st
 function realReset(g){
   const e=g.e; if(!e||!e.ready) return;
   const id=e.key;
-  pullRestoreAll(g); g.pullMode=false;
+  pullRestoreAll(g); g.pullMode=false; if(g.card){ g.card.object3D.visible=false; g.cardNode=null; }
   state.tools={}; if(g.k){ g.k=0; realExplode(g,false); }
   realColor(g,null); realPins(g,false); realTags(g,false); if(e.paths) realPaths(g,false); if(g.jt){ for(const n in g.jt){ g.ang[n]={x:0,y:0,z:0,a:0}; jApply(g,n); } }
   e.object3D.rotation.set(id==='c1c2'?.6:id==='vert'?1.0:id==='foot'?.45:0,0,0);
@@ -787,6 +789,35 @@ function inferiorView(g,on){ const e=g.e; if(!e) return; const r=e.object3D.rota
 function pinSet(set,label,msg){ return {k:'ps_'+set,label,toggle:true,fn:(g,on)=>{ for(const k in state.tools) if(k.startsWith('ps_')&&k!=='ps_'+set) state.tools[k]=false; state.tools.pins=on; realPins(g,on,set); realTags(g,!!state.tools.tags); if(on) note(msg); syncToolButtons(); }}; }
 
 /* ---- Pull out a bone: drag one bone free, then put it back near its outline (or Reset) ---- */
+
+/* ---- Bone card: a big, readable name card that floats above the selected or pulled-out bone and follows it ---- */
+function boneCard(g){
+  if(g.card) return g.card;
+  const card=panel(g.e,.36,.16,'0 0 0',(c,W,H)=>{ const d=g.cardData; if(!d) return;
+    rr(c,6,6,W-12,H-12,34); c.fillStyle='#1d1a17f2'; c.fill(); c.lineWidth=9; c.strokeStyle='#e2552d'; c.stroke();
+    c.fillStyle='#fff'; c.textAlign='left'; c.textBaseline='alphabetic'; fitText(c,d.label,W-90,124,800); c.fillText(d.label,48,140);
+    c.fillStyle='#e8dccb'; let fs=76, L; for(;fs>=30;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,d.info||'',W-96); if(176+L.length*fs*1.22<=H-34) break; }
+    L.forEach((ln,i)=>c.fillText(ln,48,176+fs*1.02+i*fs*1.22)); },3900);
+  card.setAttribute('billboard',''); card.isCard=true; card.object3D.visible=false; g.card=card; return card;
+}
+function boneRadius(g,node){ g.rad=g.rad||{}; if(g.rad[node]) return g.rad[node]; const b=new THREE.Box3(); g.e.groups[node].meshes.forEach(m=>b.expandByObject(m)); const r=b.getSize(new THREE.Vector3()).length()/2; return g.rad[node]=r; }
+function focusBone(g,node,force){
+  const card=boneCard(g);
+  if(!node||(!force&&g.cardNode===node&&card.object3D.visible)){ g.cardNode=null; card.object3D.visible=false; return; }
+  const m=g.e.groups[node]&&g.e.groups[node].meshes[0]; if(!m||!m.userData.lab) return;
+  g.cardNode=node; g.cardData={label:m.userData.lab.label,info:m.userData.lab.info}; redraw(card); card.object3D.visible=true; boneCardTick(g); showInfo(null);
+}
+function boneCardTick(g){
+  const card=g.card; if(!card||!card.object3D.visible||!g.cardNode||!g.e||!g.e.ready) return;
+  const n=g.cardNode, P=g.pulled&&g.pulled[n], G=g.e.groups[n]; if(!G) return;
+  const w=new THREE.Vector3(); let s=1;
+  if(P){ P.carrier.getWorldPosition(w); s=P.carrier.scale.x; } else { g.e.o.updateMatrixWorld(); w.copy(G.center); g.e.o.localToWorld(w); }
+  const ws=new THREE.Vector3(); g.e.o.getWorldScale(ws);
+  w.y+=boneRadius(g,n)*ws.x*s+.09*textScale;
+  card.object3D.position.copy(g.e.object3D.worldToLocal(w));
+  const es=new THREE.Vector3(); g.e.object3D.getWorldScale(es); card.object3D.scale.setScalar(textScale/(es.x||1));
+}
+
 const PULLABLE=new Set(['skull','spine','vert','carpals','arm','leg','foot']);
 const PULL_TOOL={k:'pull',label:'Pull out bones',toggle:true,fn:(g,on)=>pullMode(g,on)};
 function pullMode(g,on){
@@ -803,9 +834,10 @@ function pullStart(g,node,ev){
     e.object3D.updateMatrixWorld(true); const carrier=new THREE.Object3D(); carrier.position.copy(e.o.worldToLocal(e.object3D.localToWorld(t.base.clone()))); e.o.add(carrier); e.o.updateMatrixWorld(true);
     const items=[]; const take=o=>{ items.push({o,parent:o.parent,pos:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()}); carrier.attach(o); };
     const ghosts=G.meshes.map(m=>{ const gh=new THREE.Mesh(m.geometry,new THREE.MeshBasicMaterial({color:0xf2a65a,transparent:true,opacity:.38,depthWrite:false})); gh.position.copy(m.position); gh.quaternion.copy(m.quaternion); gh.scale.copy(m.scale); gh.raycast=NORAY; m.parent.add(gh); return gh; });
-    G.meshes.forEach(take); take(t.object3D); t.object3D.visible=true;
+    G.meshes.forEach(take); take(t.object3D);
     e.pins.filter(p=>p.grp===node).forEach(p=>{ take(p.object3D); setVis(p,true); setRay(p.object3D,true); take(p.tagEl.object3D); p.tagEl.object3D.visible=true; });
     P=g.pulled[node]={node,carrier,home:carrier.position.clone(),items,ghosts,t};
+    t.object3D.visible=false; focusBone(g,node,true);
     refreshRays();
   }
   const src=ev.detail.cursorEl, ray0=rayOf(src); if(!ray0) return;
@@ -1156,7 +1188,7 @@ let secMenu=null, secBtn=null;
 let textScale=1;
 function setTextScale(f){
   const next=Math.max(.8,Math.min(2.4,+(textScale*f).toFixed(2))), k=next/textScale; textScale=next;
-  document.querySelectorAll('[billboard]').forEach(t=>t.object3D.scale.multiplyScalar(k));
+  document.querySelectorAll('[billboard]').forEach(t=>{ if(!t.isCard) t.object3D.scale.multiplyScalar(k); });
   [tipPanel,notePanel].forEach(el=>{ if(!el) return; if(el.pop&&el.pop.home) el.pop.home.s*=k; if(!(el.pop&&el.pop.on)) el.object3D.scale.multiplyScalar(k); });
   note(`Text size ${Math.round(textScale*100)}%`);
 }
@@ -1196,8 +1228,8 @@ function note(t){ noteText=t; if(notePanel){ notePanel.classList.toggle('clickab
 /* OpenStax Anatomy and Physiology 2e figures (CC BY 4.0), shown in the diagram panel. Click the panel or Next figure to step through. */
 REAL.armmove=Object.assign({},REAL.arm,{marks:[],explode:0,rig:{"joints":[{"n":"girdle","p":[-0.01144,1.33926,0.12728],"parent":null,"bones":["right_clavicle","right_scapula"]},{"n":"shoulder","p":[-0.15891,1.32511,0.07063],"parent":"girdle","bones":["right_humerus"]},{"n":"elbow","p":[-0.20938,1.0509,0.06595],"parent":"shoulder","bones":["right_ulna"]},{"n":"forearm","p":[-0.23198,1.0406,0.06738],"parent":"elbow","axis":[-0.02111,-0.98309,0.18192],"pronSign":-1,"bones":["*rest"]}]}});
 REAL.legmove=Object.assign({},REAL.leg,{marks:[],explode:0,rig:{"joints":[{"n":"hip","p":[-0.08161,0.81939,0.09316],"parent":null,"bones":["right_femur","right_patella"]},{"n":"knee","p":[-0.07442,0.45257,0.06374],"parent":"hip","bones":["right_tibia","right_fibula"]},{"n":"ankle","p":[-0.07749,0.05511,0.05359],"parent":"knee","bones":["right_talus"]},{"n":"subtalar","p":[-0.07374,0.05139,0.06698],"parent":"ankle","axis":[-0.08296,0.0,0.99655],"bones":["*rest"]}]}});
-const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec8d1f09920fb59c","figures/fig-6-6.jpg"]},"6.7":{"t":"Anatomy of a long bone","u":["/_blob/d0f3bffffb9a0a427d920d5f3df39901","figures/fig-6-7.jpg"]},"6.16":{"t":"Intramembranous ossification","u":["/_blob/e2395ec334ca5693a3a1d67a72112f90","figures/fig-6-16.jpg"]},"6.17":{"t":"Endochondral ossification","u":["/_blob/52d8b01e9351eafd23821e419a8b5d9f","figures/fig-6-17.jpg"]},"6.18":{"t":"Longitudinal bone growth","u":["/_blob/edf1a9c23f0c8bec788789d28bd84e55","figures/fig-6-18.jpg"]},"6.19":{"t":"Epiphyseal plate to epiphyseal line","u":["/_blob/17807d57a90aa385a20e1b50cf04837e","figures/fig-6-19.jpg"]},"7.4":{"t":"Anterior view of skull","u":["/_blob/bfb2d8967222112ae215c420ed25407c","figures/fig-7-4.jpg"]},"7.5":{"t":"Lateral view of skull","u":["/_blob/d997eeeac5362291b0d0972013cd3939","figures/fig-7-5.jpg"]},"7.8":{"t":"Base of skull","u":["/_blob/2de3a70f3a93a5d9dc5b209f0de43b14","figures/fig-7-8.jpg"]},"7.19":{"t":"Hyoid bone","u":["/_blob/33deb31ac5407d3b65bf3601260bf5d0","figures/fig-7-19.jpg"]},"7.20":{"t":"Vertebral column","u":["/_blob/b86785ef019dead70d5a5e244983ba2a","figures/fig-7-20.jpg"]},"7.23":{"t":"Parts of a typical vertebra","u":["/_blob/83db76ed423f3a43901bcd1821780a32","figures/fig-7-23.jpg"]},"7.25":{"t":"Cervical vertebrae","u":["/_blob/eb840f2ae5359b40b6646d04274ae0e3","figures/fig-7-25.jpg"]},"7.26":{"t":"Thoracic vertebrae","u":["/_blob/1e52e5266d9bf3e11fc08a2bcec4ce0b","figures/fig-7-26.jpg"]},"7.28":{"t":"Lumbar vertebrae","u":["/_blob/afe6f18b1ff33b52296afc96ff5e7520","figures/fig-7-28.jpg"]},"7.32":{"t":"Thoracic cage","u":["/_blob/0c77f925a2727da040d9da086f401170","figures/fig-7-32.jpg"]},"7.33":{"t":"Newborn skull","u":["/_blob/fd436b924b890cd4383c362ef89fb217","figures/fig-7-33.jpg"]},"8.3":{"t":"Pectoral girdle","u":["/_blob/8f6b6a1f89492ddf255d3a2381beffcd","figures/fig-8-3.jpg"]},"8.4":{"t":"Scapula","u":["/_blob/d0a63f0fb1551220fca1aa08bd2d80ea","figures/fig-8-4.jpg"]},"8.5":{"t":"Humerus and elbow joint","u":["/_blob/3e3a6d0db28d44558237c8c021d86d22","figures/fig-8-5.jpg"]},"8.6":{"t":"Ulna and radius","u":["/_blob/2c24de54d4ab24e73c34e586808c2c33","figures/fig-8-6.jpg"]},"8.7":{"t":"Bones of the wrist and hand","u":["/_blob/20bfed2b22c9999c9f9012c1f0885033","figures/fig-8-7.jpg"]},"8.12":{"t":"Pelvis","u":["/_blob/0f3c15134c38c44c44b04c5ca8cbc362","figures/fig-8-12.jpg"]},"8.13":{"t":"The hip bone","u":["/_blob/746e4ec1b26f1461e8065c972fd7188e","figures/fig-8-13.jpg"]},"8.15":{"t":"Male and female pelvis","u":["/_blob/3fb498f2c597b47f95e752b9bea51c18","figures/fig-8-15.jpg"]},"8.16":{"t":"Femur and patella","u":["/_blob/6a6e4d9785893157afa7bd8ff5f32971","figures/fig-8-16.jpg"]},"8.18":{"t":"Tibia and fibula","u":["/_blob/012ca4f4519d9b2fd902b226966d6d4b","figures/fig-8-18.jpg"]},"8.19":{"t":"Bones of the foot","u":["/_blob/108fd42281742c6c94a7512c2f7ef1e5","figures/fig-8-19.jpg"]}};
-const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"]};
+const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec8d1f09920fb59c","figures/fig-6-6.jpg"]},"6.7":{"t":"Anatomy of a long bone","u":["/_blob/d0f3bffffb9a0a427d920d5f3df39901","figures/fig-6-7.jpg"]},"6.16":{"t":"Intramembranous ossification","u":["/_blob/e2395ec334ca5693a3a1d67a72112f90","figures/fig-6-16.jpg"]},"6.17":{"t":"Endochondral ossification","u":["/_blob/52d8b01e9351eafd23821e419a8b5d9f","figures/fig-6-17.jpg"]},"6.18":{"t":"Longitudinal bone growth","u":["/_blob/edf1a9c23f0c8bec788789d28bd84e55","figures/fig-6-18.jpg"]},"6.19":{"t":"Epiphyseal plate to epiphyseal line","u":["/_blob/17807d57a90aa385a20e1b50cf04837e","figures/fig-6-19.jpg"]},"7.4":{"t":"Anterior view of skull","u":["/_blob/bfb2d8967222112ae215c420ed25407c","figures/fig-7-4.jpg"]},"7.5":{"t":"Lateral view of skull","u":["/_blob/d997eeeac5362291b0d0972013cd3939","figures/fig-7-5.jpg"]},"7.8":{"t":"Base of skull","u":["/_blob/2de3a70f3a93a5d9dc5b209f0de43b14","figures/fig-7-8.jpg"]},"7.19":{"t":"Hyoid bone","u":["/_blob/33deb31ac5407d3b65bf3601260bf5d0","figures/fig-7-19.jpg"]},"7.20":{"t":"Vertebral column","u":["/_blob/b86785ef019dead70d5a5e244983ba2a","figures/fig-7-20.jpg"]},"7.23":{"t":"Parts of a typical vertebra","u":["/_blob/83db76ed423f3a43901bcd1821780a32","figures/fig-7-23.jpg"]},"7.25":{"t":"Cervical vertebrae","u":["/_blob/eb840f2ae5359b40b6646d04274ae0e3","figures/fig-7-25.jpg"]},"7.26":{"t":"Thoracic vertebrae","u":["/_blob/1e52e5266d9bf3e11fc08a2bcec4ce0b","figures/fig-7-26.jpg"]},"7.28":{"t":"Lumbar vertebrae","u":["/_blob/afe6f18b1ff33b52296afc96ff5e7520","figures/fig-7-28.jpg"]},"7.32":{"t":"Thoracic cage","u":["/_blob/0c77f925a2727da040d9da086f401170","figures/fig-7-32.jpg"]},"7.33":{"t":"Newborn skull","u":["/_blob/fd436b924b890cd4383c362ef89fb217","figures/fig-7-33.jpg"]},"8.3":{"t":"Pectoral girdle","u":["/_blob/8f6b6a1f89492ddf255d3a2381beffcd","figures/fig-8-3.jpg"]},"8.4":{"t":"Scapula","u":["/_blob/d0a63f0fb1551220fca1aa08bd2d80ea","figures/fig-8-4.jpg"]},"8.5":{"t":"Humerus and elbow joint","u":["/_blob/3e3a6d0db28d44558237c8c021d86d22","figures/fig-8-5.jpg"]},"8.6":{"t":"Ulna and radius","u":["/_blob/2c24de54d4ab24e73c34e586808c2c33","figures/fig-8-6.jpg"]},"8.7":{"t":"Bones of the wrist and hand","u":["/_blob/20bfed2b22c9999c9f9012c1f0885033","figures/fig-8-7.jpg"]},"8.12":{"t":"Pelvis","u":["/_blob/0f3c15134c38c44c44b04c5ca8cbc362","figures/fig-8-12.jpg"]},"8.13":{"t":"The hip bone","u":["/_blob/746e4ec1b26f1461e8065c972fd7188e","figures/fig-8-13.jpg"]},"8.15":{"t":"Male and female pelvis","u":["/_blob/3fb498f2c597b47f95e752b9bea51c18","figures/fig-8-15.jpg"]},"8.16":{"t":"Femur and patella","u":["/_blob/6a6e4d9785893157afa7bd8ff5f32971","figures/fig-8-16.jpg"]},"8.18":{"t":"Tibia and fibula","u":["/_blob/012ca4f4519d9b2fd902b226966d6d4b","figures/fig-8-18.jpg"]},"8.19":{"t":"Bones of the foot","u":["/_blob/108fd42281742c6c94a7512c2f7ef1e5","figures/fig-8-19.jpg"]},"9.5":{"t":"Fibrous joints","u":["/_blob/12f85b0d3ee3b86f70a077c293c003bc","figures/fig-9-5.jpg"]},"9.6":{"t":"Newborn skull fontanelles","u":["/_blob/f5e356fa59a3ece3e7dcd6ee22282c2c","figures/fig-9-6.jpg"]},"9.7":{"t":"Cartilaginous joints","u":["/_blob/a0f63f3f66b884f6d6688ba60aa5beb5","figures/fig-9-7.jpg"]},"9.8":{"t":"Synovial joint","u":["/_blob/0ec49266472553707d855498d344f0c7","figures/fig-9-8.jpg"]},"9.10":{"t":"Types of synovial joints","u":["/_blob/18b824e7fef40a82bae747ed29fb3269","figures/fig-9-10.jpg"]},"9.12":{"t":"Movements of the body, part 1","u":["/_blob/54dec668b1ec4311abc9a3b1f2844446","figures/fig-9-12.jpg"]},"9.13":{"t":"Movements of the body, part 2","u":["/_blob/15e17b7bbf936a40b05872510c83543a","figures/fig-9-13.jpg"]},"9.14":{"t":"Atlantoaxial joint","u":["/_blob/9f0202c7242a9d5412aa3b6f5f2665e4","figures/fig-9-14.jpg"]},"9.15":{"t":"Temporomandibular joint","u":["/_blob/2f577963909d4775583ecd2583827045","figures/fig-9-15.jpg"]},"9.16":{"t":"Glenohumeral (shoulder) joint","u":["/_blob/1de67f8dd2c7e6cdfa5320a34c6058de","figures/fig-9-16.jpg"]},"9.17":{"t":"Elbow joint","u":["/_blob/762c4116416f69d2c65ba5dd671697bb","figures/fig-9-17.jpg"]},"9.18":{"t":"Hip joint","u":["/_blob/59534611bb145240d49f1f924b24bb82","figures/fig-9-18.jpg"]},"9.19":{"t":"Knee joint","u":["/_blob/8ecb4aecf46c17cc7acf012636f6f3ed","figures/fig-9-19.jpg"]},"9.21":{"t":"Ankle and foot ligaments","u":["/_blob/29b84372c43eb55d601b13a8025e4463","figures/fig-9-21.jpg"]}};
+const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19","9.6","9.15"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25","9.14"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"],"jclass":["9.8","9.5","9.7"],"jtypes":["9.10"],"armmove":["9.12","9.13","9.16","9.17"],"legmove":["9.12","9.13","9.18","9.19","9.21"]};
 const figImgs={}, figIdx={};
 let figBtn=null, diagZoom=false;
 /* Tap a text panel (info box or note) to pop it out larger; pinch to move it, two hands to stretch it; tap again to put it back. */
@@ -1475,7 +1507,7 @@ function drawDiagram0(c,W,H){
   const m=MODULES[state.module], fn=curFig(), img=images[state.module]||(fn&&figImgs[fn])||null;
   rr(c,0,0,W,H,28); c.fillStyle='#fbf7ef'; c.fill();
   c.fillStyle='#e2552d'; rr(c,0,0,W,86,28); c.fill(); c.fillRect(0,50,W,36);
-  c.fillStyle='#fff'; c.textBaseline='middle'; c.textAlign='left'; c.font='700 40px system-ui, sans-serif'; c.fillText(`${SECTIONS.find(S=>S.id===m.sec).short}  ·  ${m.vshort}`,32,44);
+  c.fillStyle='#fff'; c.textBaseline='middle'; c.textAlign='left'; const hd=`${SECTIONS.find(S=>S.id===m.sec).short}  ·  ${m.vshort}`; fitText(c,hd,W*.5-50,40,700); c.fillText(hd,32,44);
   const ix=32, iy=110, iw=W-64, ih=H*.5;
   if(img){ const s=Math.min(iw/img.width, ih/img.height), w=img.width*s, h=img.height*s; c.drawImage(img, ix+(iw-w)/2, iy+(ih-h)/2, w, h); }
   else { c.setLineDash([16,12]); c.lineWidth=4; c.strokeStyle='#b9ab95'; rr(c,ix,iy,iw,ih,18); c.stroke(); c.setLineDash([]); c.fillStyle='#6d6253'; c.textAlign='center'; c.font='700 36px system-ui, sans-serif'; c.fillText('Diagram goes here',W/2,iy+ih/2-26); c.font='400 28px system-ui, sans-serif'; c.fillText(m.fig,W/2,iy+ih/2+18); c.fillText('Use "Load diagram image" in the side panel',W/2,iy+ih/2+56); }
@@ -1612,6 +1644,7 @@ AFRAME.registerComponent('app',{
       g.dia.object3D.scale.y=1+k*.6; g.dia.object3D.position.y=g.dia.y0-(k*.6*.1)/2;
     }
     if(g&&g.onTick) g.onTick(dt,now);
+    if(g&&g.card) boneCardTick(g);
     if(anim.flow&&g&&g.e&&g.e.paths){ g.e.paths.forEach((m,i)=>{ m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
     if(anim.flow&&g&&g.flow){ const s=.6+.4*Math.sin(now/300); g.flow.forEach((f,i)=>{ const m=f.getObject3D('mesh'); if(m) m.material.emissiveIntensity=.15+.35*((Math.sin(now/260+i)+1)/2); }); }
     if(anim.shake&&g&&g.pivot){ anim.t+=dt; setAtlas(g,40*Math.sin(anim.t*2.2)); }
