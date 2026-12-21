@@ -3,17 +3,23 @@
     "bone1vr": {
       "anatomy": {
         "$code": {
-          ".read": true,
-          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase() === 'TEACHER_EMAIL'",
           ".validate": "$code.matches(/^[0-9]{4}$/)",
-          "presence": {
-            "$dev": {
-              ".write": "root.child('bone1vr').child('anatomy').child($code).child('lesson').exists()",
-              ".validate": "$dev.matches(/^[a-z0-9]{4,16}$/) && newData.hasChildren(['t']) && newData.child('t').isNumber()"
-            }
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase() === 'TEACHER_EMAIL'",
+          "lesson": {
+            ".read": true
           },
-          "teams": {
-            ".write": "root.child('bone1vr').child('anatomy').child($code).child('lesson').exists()"
+          "presence": {
+            ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase() === 'TEACHER_EMAIL'",
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && root.child('bone1vr').child('anatomy').child($code).child('lesson').exists()",
+              ".validate": "newData.hasChildren(['t'])",
+              "t": {
+                ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now + 60000"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
           }
         }
       }

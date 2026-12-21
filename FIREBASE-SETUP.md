@@ -8,7 +8,7 @@ The free Spark plan is enough for one class (up to 100 connections at once), wit
 2. **Build > Realtime Database > Create database.** Pick a United States location and **Start in locked mode**. Copy the address at the top of the Data tab (like `https://bone1vr-xxxx-default-rtdb.firebaseio.com`).
 3. **Build > Authentication > Get started > Sign-in method > Google.** Turn it on, pick your email as the support email, and **Save**.
 4. Authentication **Settings > Authorized domains > Add domain**: `steinst2.github.io`
-5. **Realtime Database > Rules.** Paste `database.rules.json` from this repo, replace `TEACHER_EMAIL` with the Google email you sign in with (all lowercase), and **Publish**. These rules only accept 4-digit session codes, only let headsets check in to a session the teacher has started, and keep check-ins to a timestamp.
+5. **Realtime Database > Rules.** Paste `database.rules.json` from this repo, replace `TEACHER_EMAIL` with the Google email you sign in with (all lowercase), and **Publish**. These rules only accept 4-digit session codes, let headsets read the lesson but write only their own check-in (via anonymous sign-in), and keep teams teacher-only. Also enable **Authentication > Sign-in method > Anonymous**. See SECURITY-REVIEW.md.
 6. Gear icon > **Project settings > General.** Copy the **Web API key**. If there's none yet, under "Your apps" click the web icon `</>`, give it a nickname, register it (no Hosting), and the key appears.
 7. Put the database address and the API key into `sync-config.js` (or send them to Claude to do it).
 
