@@ -249,7 +249,7 @@ function clearPin(){ if(pinnedEl) glow(pinnedEl.object3D,null); pinnedEl=null; i
 let tipData={label:null,info:'',pinned:false};
 function showInfo(label,info,pinned){
   tipData={label,info:info||'',pinned:!!pinned};
-  if(tipPanel){ tipPanel.object3D.visible=!!label; redraw(tipPanel); }
+  if(tipPanel){ tipPanel.object3D.visible=!!label; tipPanel.classList.toggle('clickable',!!label); setRay(tipPanel.object3D,!!label); if(!label&&tipPanel.pop&&tipPanel.pop.on) popPanel(tipPanel,false); redraw(tipPanel); refreshRays(); }
   $('info').innerHTML = label ? `<b></b><span></span>` : 'Point at or click any part of the model.';
   if(label){ $('info').querySelector('b').textContent=label+(pinned?'  (pinned)':''); $('info').querySelector('span').textContent=info||''; }
 }
@@ -1101,10 +1101,12 @@ function buildDashboard(){
   holder=ent(teachRoot,{position:'.45 1.32 .05',rotation:'0 -17 0'});
   ent(teachRoot,{geometry:'primitive: cylinder; radius: .2; height: .012; segmentsRadial: 48',material:'color: #3a3442; roughness: .6',position:'.45 1.08 .05'});
   ent(teachRoot,{geometry:'primitive: torus; radius: .2; radiusTubular: .004; segmentsTubular: 64',material:'color: #e2552d; emissive: #e2552d; emissiveIntensity: .4',position:'.45 1.087 .05',rotation:'90 0 0'});
-  tipPanel=panel(teachRoot,.48,.14,'.45 1.78 .05',(c,W,H)=>{ if(!tipData.label) return; rr(c,4,4,W-8,H-8,26); c.fillStyle='#1d1a17f0'; c.fill(); c.lineWidth=7; c.strokeStyle=tipData.pinned?'#e2552d':'#ffffff44'; c.stroke(); c.fillStyle='#fff'; c.textBaseline='alphabetic'; c.textAlign='left'; fitText(c,tipData.label,W-70,54,800); c.fillText(tipData.label,34,74); c.fillStyle='#e8dccb'; c.font='500 32px system-ui, sans-serif'; wrap(c,tipData.info,34,126,W-70,40); },1400);
+  tipPanel=panel(teachRoot,.48,.17,'.45 1.79 .05',(c,W,H)=>{ if(!tipData.label) return; rr(c,4,4,W-8,H-8,26); c.fillStyle='#1d1a17f0'; c.fill(); c.lineWidth=7; c.strokeStyle=tipData.pinned?'#e2552d':'#ffffff44'; c.stroke(); c.fillStyle='#fff'; c.textBaseline='alphabetic'; c.textAlign='left'; fitText(c,tipData.label,W-70,54,800); c.fillText(tipData.label,34,74); c.fillStyle='#e8dccb'; let fs=32, L; for(;fs>=16;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,tipData.info||'',W-70); if(104+L.length*fs*1.25<=H-18) break; } L.forEach((ln,i)=>c.fillText(ln,34,104+fs*1.05+i*fs*1.25)); },1400);
   tipPanel.setAttribute('rotation','0 -12 0'); tipPanel.object3D.visible=false;
-  notePanel=panel(teachRoot,.34,.13,'.86 1.42 .12',(c,W,H)=>{ if(!noteText) return; rr(c,4,4,W-8,H-8,22); c.fillStyle='#f4ead9f2'; c.fill(); c.fillStyle='#1d1a17'; c.font='500 30px system-ui, sans-serif'; c.textBaseline='alphabetic'; wrap(c,noteText,28,46,W-56,36); },1400);
+  makePoppable(tipPanel,{p:[.1,1.66,.42],s:1.9});
+  notePanel=panel(teachRoot,.34,.16,'.86 1.42 .12',(c,W,H)=>{ if(!noteText) return; rr(c,4,4,W-8,H-8,22); c.fillStyle='#f4ead9f2'; c.fill(); c.fillStyle='#1d1a17'; c.textBaseline='alphabetic'; c.textAlign='left'; let fs=34, L; for(;fs>=16;fs-=2){ c.font=`500 ${fs}px system-ui, sans-serif`; L=wrapLines(c,noteText,W-56); if(18+L.length*fs*1.22<=H-14) break; } L.forEach((ln,i)=>c.fillText(ln,28,18+fs*1.02+i*fs*1.22)); },1400);
   notePanel.setAttribute('rotation','0 -38 0');
+  makePoppable(notePanel,{p:[.22,1.27,.42],s:1.9});
   // toolbar
   toolBar3D=ent(teachRoot,{position:'0 .96 .3',rotation:'-40 0 0'});
   // one navigation row: Sections menu, this section's views, Reset, Place here. Tools go in the row(s) below.
@@ -1148,7 +1150,7 @@ function showCredits(on,fromDialog){
   if(!fromDialog){ if(on&&!scene.is('vr-mode')&&!scene.is('ar-mode')){ try{ d.showModal(); }catch(e){} } else if(!on&&d.open) d.close(); }
 }
 let noteText='';
-function note(t){ noteText=t; redraw(notePanel); }
+function note(t){ noteText=t; if(notePanel){ notePanel.classList.toggle('clickable',!!t); setRay(notePanel.object3D,!!t); } redraw(notePanel); }
 
 /* OpenStax Anatomy and Physiology 2e figures (CC BY 4.0), shown in the diagram panel. Click the panel or Next figure to step through. */
 REAL.armmove=Object.assign({},REAL.arm,{marks:[],explode:0,rig:{"joints":[{"n":"girdle","p":[-0.01144,1.33926,0.12728],"parent":null,"bones":["right_clavicle","right_scapula"]},{"n":"shoulder","p":[-0.15891,1.32511,0.07063],"parent":"girdle","bones":["right_humerus"]},{"n":"elbow","p":[-0.20938,1.0509,0.06595],"parent":"shoulder","bones":["right_ulna"]},{"n":"forearm","p":[-0.23198,1.0406,0.06738],"parent":"elbow","axis":[-0.02111,-0.98309,0.18192],"pronSign":-1,"bones":["*rest"]}]}});
@@ -1157,6 +1159,22 @@ const FIG={"6.6":{"t":"Classifications of bones","u":["/_blob/5f7b9008a8b8c096ec
 const FIGS_BY={"shapes":["6.6","6.16","6.17"],"longbone":["6.7","6.19"],"osteon":["6.18"],"skull":["7.4","7.5","7.8","7.33","7.19"],"spine":["7.20","7.32"],"vert":["7.23","7.25","7.26","7.28"],"c1c2":["7.25"],"arm":["8.3","8.4","8.5","8.6"],"carpals":["8.7"],"pelvis":["8.15","8.13","8.12"],"leg":["8.16","8.18","8.13"],"foot":["8.19"]};
 const figImgs={}, figIdx={};
 let figBtn=null, diagZoom=false;
+/* Tap a text panel (info box or note) to pop it out larger; pinch to move it, two hands to stretch it; tap again to put it back. */
+function makePoppable(el,out){
+  el.classList.add('clickable'); el.dataset.click='';
+  el.pop={on:false,out};
+  el.addEventListener('click',ev=>{ if(ev.target===el) popPanel(el); });
+}
+function popPanel(el,on){
+  const P=el.pop; if(!P) return; if(!P.home){ const o=el.object3D; P.home={p:o.position.clone(),r:o.rotation.y,s:o.scale.x}; }
+  P.on=on===undefined?!P.on:on;
+  const o=el.object3D, p0=o.position.clone(), r0=o.rotation.y, s0=o.scale.x;
+  const p1=P.on?new THREE.Vector3(...P.out.p):P.home.p, r1=P.on?0:P.home.r, s1=P.on?P.out.s:P.home.s;
+  o.rotation.x=0; o.rotation.z=0;
+  tween(400,p=>{ const e=ease(p); o.position.lerpVectors(p0,p1,e); o.rotation.y=r0+(r1-r0)*e; o.scale.setScalar(s0+(s1-s0)*e); });
+  el.removeAttribute('grabbable'); el.removeAttribute('obb-collider');
+  if(P.on) setTimeout(()=>{ if(P.on){ el.setAttribute('obb-collider','minimumColliderDimension: .08'); el.setAttribute('grabbable',''); } },450);
+}
 /* Tap the diagram to bring it forward at nearly twice the size; tap again to put it back. */
 function zoomDiagram(on){
   diagZoom=on===undefined?!diagZoom:on;
@@ -1460,6 +1478,7 @@ function setModule(i,force){
   document.querySelectorAll('#modRow button').forEach((b,j)=>b.classList.toggle('on',j===si));
   clearStructHL(); selStruct=-1;
   if(diagZoom) zoomDiagram(false);
+  [tipPanel,notePanel].forEach(el=>{ if(el&&el.pop&&el.pop.on) popPanel(el,false); });
   syncFigButton(); redraw(teachRoot.titleEl); redraw(diagramPanel);
   refreshRays(); NET.pulse=null; netPush();
 }
