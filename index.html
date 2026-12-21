@@ -842,46 +842,60 @@ function setCarrierWorld(P,pos,quat){
   P.carrier.position.copy(pos).applyMatrix4(inv);
   const pq=new THREE.Quaternion(); par.getWorldQuaternion(pq); P.carrier.quaternion.copy(pq.invert().multiply(quat));
 }
-const GRAB={held:{left:null,right:null}};
+const GRAB={held:{left:null,right:null},els:{}};
+/* Same grab for hands (fist) and controllers (grip button). pose() = palm for hands, the controller itself for controllers. */
 AFRAME.registerComponent('hand-grab',{
-  schema:{hand:{default:'right'}},
-  init(){ this.closed=false; this.pp=new THREE.Vector3(); this.pq=new THREE.Quaternion(); },
+  schema:{hand:{default:'right'},controller:{default:false}},
+  init(){ this.closed=false; this.pp=new THREE.Vector3(); this.pq=new THREE.Quaternion(); this.stick={x:0,y:0};
+    if(this.data.controller){
+      this.el.addEventListener('gripdown',()=>{ this.closed=true; GRAB.els[this.data.hand]=this.el; this.grab(); });
+      this.el.addEventListener('gripup',()=>{ this.closed=false; this.release(); });
+      this.el.addEventListener('thumbstickmoved',ev=>{ this.stick.x=ev.detail.x||0; this.stick.y=ev.detail.y||0; });
+    } },
+  pose(pos,quat){ if(this.data.controller){ const o=this.el.object3D; if(!o.visible&&!this.closed) return false; o.updateMatrixWorld(); o.matrixWorld.decompose(pos,quat,new THREE.Vector3()); return true; } return palmWorld(this.el,pos,quat); },
+  otherPose(pos,quat){ const side=this.data.hand==='right'?'left':'right', el=GRAB.els[side]; const c=el&&el.components['hand-grab']; return c?c.pose(pos,quat):false; },
   tick(t,dt){
-    const f=fistAmount(this.el); if(f===null){ if(this.closed) this.release(); return; }
-    if(!this.closed&&f<.055){ this.closed=true; this.grab(); }
-    else if(this.closed&&f>.075){ this.closed=false; this.release(); }
+    if(!this.data.controller){
+      const f=fistAmount(this.el); if(f===null){ if(this.closed){ this.closed=false; this.release(); } return; }
+      if(!this.closed&&f<.055){ this.closed=true; GRAB.els[this.data.hand]=this.el; this.grab(); }
+      else if(this.closed&&f>.075){ this.closed=false; this.release(); }
+    }
     const H=GRAB.held[this.data.hand]; if(!H) return;
-    if(!palmWorld(this.el,this.pp,this.pq)) return;
+    if(!this.pose(this.pp,this.pq)) return;
     const other=GRAB.held[this.data.hand==='right'?'left':'right'];
-    if(other&&other.P===H.P){ // both hands on one bone: spread to enlarge, midpoint carries it
-      const oEl=document.getElementById(this.data.hand==='right'?'lhand':'rhand'), op=new THREE.Vector3(), oq=new THREE.Quaternion();
-      if(palmWorld(oEl,op,oq)){ const d=op.distanceTo(this.pp); if(!H.two) H.two={d0:d,s0:H.P.carrier.scale.x};
+    if(other&&other.P===H.P){ // both hands on one bone: spread to enlarge
+      const op=new THREE.Vector3(), oq=new THREE.Quaternion();
+      if(this.otherPose(op,oq)){ const d=op.distanceTo(this.pp); if(!H.two) H.two={d0:d,s0:H.P.carrier.scale.x};
         H.P.carrier.scale.setScalar(Math.max(.5,Math.min(5,H.two.s0*d/Math.max(H.two.d0,.03)))); }
       return;
     }
     H.two=null;
-    // follow the palm: fly in first, then hold the offset captured on arrival
-    const g=H.g;
     if(H.fly<1){ H.fly=Math.min(1,H.fly+dt/350); const k=ease(H.fly);
       const target=this.pp.clone().add(new THREE.Vector3(0,.02,-.09).applyQuaternion(this.pq));
       const cur=new THREE.Vector3().lerpVectors(H.from,target,k);
-      const q=H.fromQ.clone().slerp(this.pq.clone().multiply(H.relQ),k); setCarrierWorld(H.P,cur,q);
+      setCarrierWorld(H.P,cur,H.fromQ.clone().slerp(this.pq.clone().multiply(H.relQ),k));
       if(H.fly>=1){ const cw=new THREE.Vector3(); H.P.carrier.getWorldPosition(cw); H.relPos=cw.sub(this.pp).applyQuaternion(this.pq.clone().invert()); }
       return; }
+    // controller thumbstick: up/down = push away / bring closer, left/right = smaller / bigger
+    if(this.data.controller){ const sy=this.stick.y, sx=this.stick.x;
+      if(Math.abs(sy)>.2){ const len=H.relPos.length(); const nl=Math.max(.06,Math.min(2.5,len+sy*dt*.0012)); if(len>.001) H.relPos.multiplyScalar(nl/len); else H.relPos.set(0,0,-nl); }
+      if(Math.abs(sx)>.2) H.P.carrier.scale.setScalar(Math.max(.5,Math.min(5,H.P.carrier.scale.x*(1+sx*dt*.0015)))); }
     setCarrierWorld(H.P,this.pp.clone().add(H.relPos.clone().applyQuaternion(this.pq)),this.pq.clone().multiply(H.relQ));
+  },
+  pointedNode(g){
+    if(this.data.controller){ const rc=this.el.components.raycaster; const I=rc&&rc.intersections&&rc.intersections[0]; if(!I) return null;
+      let o=I.object; const n=o.userData.node; while(o&&!o.el) o=o.parent; return (o&&o.el===g.e&&n&&g.e.groups[n])?n:null; }
+    const HR=this.el.components['hand-ray']; const I=HR&&HR.lastI; const n=I&&I.object&&I.object.userData.node; return (n&&HR.hit===g.e&&g.e.groups[n])?n:null;
   },
   grab(){
     const m=MODULES[state.module], g=groups[m.id]; if(!g||!g.e||!g.e.ready||!PULLABLE.has(g.e.key)) return;
-    palmWorld(this.el,this.pp,this.pq);
+    if(!this.pose(this.pp,this.pq)) return;
     const other=GRAB.held[this.data.hand==='right'?'left':'right'];
-    // second hand closing near a bone the other hand holds: two-hand enlarge
     if(other){ const cw=new THREE.Vector3(); other.P.carrier.getWorldPosition(cw); const r=boneRadius(g,other.P.node)*other.P.carrier.scale.x*0.8+.15;
       if(cw.distanceTo(this.pp)<r){ GRAB.held[this.data.hand]={g,P:other.P,two:null,fly:1,relPos:new THREE.Vector3(),relQ:new THREE.Quaternion()}; return; } }
-    // a bone already out and within reach
     let node=null;
     for(const n in (g.pulled||{})){ const P=g.pulled[n], cw=new THREE.Vector3(); P.carrier.getWorldPosition(cw); if(cw.distanceTo(this.pp)<boneRadius(g,n)*P.carrier.scale.x*.9+.08){ node=n; break; } }
-    // otherwise the bone this hand is pointing at
-    if(!node){ const HR=this.el.components['hand-ray']; const I=HR&&HR.lastI; const n=I&&I.object&&I.object.userData.node; if(n&&HR.hit===g.e&&g.e.groups[n]) node=n; }
+    if(!node) node=this.pointedNode(g);
     if(!node) return;
     if(g.k){ realExplode(g,false); state.tools.explode=false; syncToolButtons(); }
     const P=pullOut(g,node); if(!P) return;
@@ -889,14 +903,15 @@ AFRAME.registerComponent('hand-grab',{
     const relQ=this.pq.clone().invert().multiply(fromQ);
     const near=from.distanceTo(this.pp)<boneRadius(g,node)*P.carrier.scale.x+.1;
     GRAB.held[this.data.hand]={g,P,from,fromQ,relQ,fly:near?1:0,relPos:from.clone().sub(this.pp).applyQuaternion(this.pq.clone().invert()),two:null};
-    note(near?`${focusLabel(g,node)} picked up. Turn your hand to look at it; close your other hand on it and pull apart to enlarge.`:`${focusLabel(g,node)} pulled to your hand. Open your hand near its orange outline to put it back.`);
+    const how=this.data.controller?'squeeze the other grip near it and pull apart to enlarge; thumbstick moves it closer or resizes it':'close your other hand on it and pull apart to enlarge';
+    note(`${focusLabel(g,node)} in hand. Turn it to look around; ${how}. Let go near its orange outline to put it back.`);
   },
   release(){
     const me=this.data.hand, H=GRAB.held[me]; if(!H) return; GRAB.held[me]=null;
     const other=GRAB.held[me==='right'?'left':'right'];
-    if(other&&other.P===H.P){ // still held by the other hand: let it carry on from here
-      const op=new THREE.Vector3(), oq=new THREE.Quaternion(); const oEl=document.getElementById(me==='right'?'lhand':'rhand');
-      if(palmWorld(oEl,op,oq)){ const cw=new THREE.Vector3(), cq=new THREE.Quaternion(); H.P.carrier.getWorldPosition(cw); H.P.carrier.getWorldQuaternion(cq);
+    if(other&&other.P===H.P){
+      const op=new THREE.Vector3(), oq=new THREE.Quaternion();
+      if(this.otherPose(op,oq)){ const cw=new THREE.Vector3(), cq=new THREE.Quaternion(); H.P.carrier.getWorldPosition(cw); H.P.carrier.getWorldQuaternion(cq);
         other.relPos=cw.sub(op).applyQuaternion(oq.clone().invert()); other.relQ=oq.clone().invert().multiply(cq); other.fly=1; other.two=null; }
       return; }
     pullEnd(H.g,H.P);
@@ -1820,8 +1835,8 @@ AFRAME.registerComponent('app',{
     <a-entity id="cam" camera position="-0.28 1.55 0.38" look-controls="pointerLockEnabled: false" wasd-controls="acceleration: 18"></a-entity>
     <a-entity id="lhand" hand-tracking-controls="hand: left; modelStyle: dots; modelColor: #ffd2a8" hand-tracking-grab-controls="hand: left" hand-ray="hand: left" hand-grab="hand: left"></a-entity>
     <a-entity id="rhand" hand-tracking-controls="hand: right; modelStyle: dots; modelColor: #ffd2a8" hand-tracking-grab-controls="hand: right" hand-ray="hand: right" hand-grab="hand: right"></a-entity>
-    <a-entity laser-controls="hand: right; model: false" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
-    <a-entity laser-controls="hand: left; model: false" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+    <a-entity laser-controls="hand: right; model: false" hand-grab="hand: right; controller: true" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
+    <a-entity laser-controls="hand: left; model: false" hand-grab="hand: left; controller: true" raycaster="objects: .clickable; far: 10; lineColor: #ff8a4c; lineOpacity: 0.9"></a-entity>
   </a-entity>
   <a-entity id="stage" anchored="persistent: true" position="0 0 -1.15"></a-entity>
 </a-scene>
