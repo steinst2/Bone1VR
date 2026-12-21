@@ -1,25 +1,22 @@
 {
   "rules": {
     "bone1vr": {
-      "$cls": {
+      "anatomy": {
         "$code": {
           ".read": true,
           ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase() === 'TEACHER_EMAIL'",
+          ".validate": "$code.matches(/^[0-9]{4}$/)",
           "presence": {
             "$dev": {
-              ".write": true,
-              ".validate": "newData.hasChildren(['t']) && $dev.length <= 16"
+              ".write": "root.child('bone1vr').child('anatomy').child($code).child('lesson').exists()",
+              ".validate": "$dev.matches(/^[a-z0-9]{4,16}$/) && newData.hasChildren(['t']) && newData.child('t').isNumber()"
             }
           },
           "teams": {
-            ".write": true
+            ".write": "root.child('bone1vr').child('anatomy').child($code).child('lesson').exists()"
           }
         }
       }
-    },
-    "nettest": {
-      ".read": true,
-      ".write": true
     }
   }
 }

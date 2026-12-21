@@ -1363,7 +1363,7 @@ async function joinClass(cls,code,tid){
   setTimeout(()=>{ if(NET.role==='student'&&!NET.teacherSeen) netStatus('Still looking for your teacher. Check the code, or ask your teacher.'); },20000);
   setPhase('teach');
 }
-async function endSession(){ try{ NET.room&&await NET.room.leave(); }catch(e){} if(NET.transport==='firebase'){ fbClear(); } Object.assign(NET,{room:null,role:null,lesson:null,teacherSeen:false,freeze:false,lastPulse:null,transport:null}); showFreeze(false); netStatus(''); if($('netBox')) $('netBox').hidden=true; }
+async function endSession(){ try{ NET.room&&await NET.room.leave(); }catch(e){} if(NET.transport==='firebase'){ if(NET.role==='teacher'&&FB.base){ try{ const t=await fbToken(); await fetch(`${FB.base}.json${t?'?auth='+t:''}`,{method:'DELETE'}); }catch(e){} } fbClear(); } Object.assign(NET,{room:null,role:null,lesson:null,teacherSeen:false,freeze:false,lastPulse:null,transport:null}); showFreeze(false); netStatus(''); if($('netBox')) $('netBox').hidden=true; }
 function netCount(){ let n; if(NET.transport==='firebase'){ const now=Date.now(); n=Object.values(FB.pres||{}).filter(p=>p&&p.t&&now-p.t<45000).length; } else { if(!NET.room) return; n=Object.keys(NET.room.getPeers()).length; } if(NET.role==='teacher'&&$('netCount')) $('netCount').textContent=`${n} headset${n===1?'':'s'} connected`; }
 async function drawJoinQR(link){
   try{ const qrcode=(await import('./net/qr.js')).default; const q=qrcode(0,'M'); q.addData(link); q.make();
