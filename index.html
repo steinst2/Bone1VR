@@ -280,6 +280,8 @@ AFRAME.registerComponent('two-hand-scale', {
     this.on.t.object3D.scale.setScalar(s);
   }
 });
+(function(){ const C=AFRAME.components['hand-tracking-controls']; if(!C) return; const P=C.Component.prototype, orig=P.updateHandDotsModel;
+  P.updateHandDotsModel=function(){ if(this.el.sceneEl.is('ar-mode')){ (this.jointEls||[]).forEach(j=>j.object3D.visible=false); return; } return orig.apply(this,arguments); }; })();
 AFRAME.registerComponent('hand-ray', {
   schema:{hand:{default:'right'}},
   init(){
@@ -296,7 +298,7 @@ AFRAME.registerComponent('hand-ray', {
   },
   pinch(on){
     // a closing fist brings thumb and index together too: leave fists to the grab gesture
-    if(on){ const f=fistAmount(this.el); if(f!==null&&f<.07){ this.fistPinch=true; return; } }
+    if(on){ const f=fistAmount(this.el); if(f!==null&&f<1.42){ this.fistPinch=true; return; } }
     else if(this.fistPinch){ this.fistPinch=false; return; }
     const g=this.el.components['hand-tracking-grab-controls'];
     if(on){ if(g&&g.collidedEl) return; if(this.hit){ this.down=this.hit; this.hit.emit('mousedown',{cursorEl:this.el,intersection:this.lastI}); } }
@@ -833,8 +835,10 @@ function palmWorld(handEl,outPos,outQuat){
 }
 function fistAmount(handEl){
   const h=handEl.components['hand-tracking-controls']; if(!h||!h.hasPoses||!h.jointPoses) return null;
-  const J=h.jointPoses, p=i=>new THREE.Vector3(J[i*16+12],J[i*16+13],J[i*16+14]);
-  const palm=p(10); return (p(9).distanceTo(palm)+p(14).distanceTo(palm)+p(19).distanceTo(palm))/3; // ~.09 open, ~.04 fist
+  const J=h.jointPoses, p=i=>new THREE.Vector3(J[i*16+12],J[i*16+13],J[i*16+14]), w=p(0);
+  // per finger: tip distance from the wrist divided by knuckle distance from the wrist. Open hand ~1.7-1.9, fist ~0.9-1.2
+  const r=(tip,knuckle)=>p(tip).distanceTo(w)/Math.max(p(knuckle).distanceTo(w),.01);
+  return (r(9,6)+r(14,11)+r(19,16))/3;
 }
 function setCarrierWorld(P,pos,quat){
   const par=P.carrier.parent; par.updateMatrixWorld();
@@ -857,8 +861,8 @@ AFRAME.registerComponent('hand-grab',{
   tick(t,dt){
     if(!this.data.controller){
       const f=fistAmount(this.el); if(f===null){ if(this.closed){ this.closed=false; this.release(); } return; }
-      if(!this.closed&&f<.055){ this.closed=true; GRAB.els[this.data.hand]=this.el; this.grab(); }
-      else if(this.closed&&f>.075){ this.closed=false; this.release(); }
+      if(!this.closed&&f<1.3){ this.closed=true; GRAB.els[this.data.hand]=this.el; this.grab(); }
+      else if(this.closed&&f>1.5){ this.closed=false; this.release(); }
     }
     const H=GRAB.held[this.data.hand]; if(!H) return;
     if(!this.pose(this.pp,this.pq)) return;
@@ -919,7 +923,7 @@ AFRAME.registerComponent('hand-grab',{
 });
 function focusLabel(g,node){ const m=g.e.groups[node].meshes[0]; return (m&&m.userData.lab&&m.userData.lab.label)||prettyBone(node); }
 
-const PULLABLE=new Set(['skull','spine','vert','carpals','arm','leg','foot']);
+const PULLABLE=new Set(['skull','spine','vert','carpals','arm','leg','foot','shapes']);
 const PULL_TOOL={k:'pull',label:'Pull out bones',toggle:true,fn:(g,on)=>pullMode(g,on)};
 function pullMode(g,on){
   g.pullMode=on; g.pulled=g.pulled||{};
@@ -1233,7 +1237,7 @@ const VIEW = [
   {label:'Smaller', fn:()=>scaleHolder(.8)},
   {label:'Spin', toggle:true, fn:on=>{ anim.spin=on; }},
   {label:'Reset', fn:()=>resetHolder()},
-  {label:'Place here', fn:()=>placeHere()}
+  {label:'Recenter', fn:()=>placeHere()}
 ];
 function rotHolder(x,y){ const r=holder.object3D.rotation, x0=r.x, y0=r.y; tween(400,p=>{ r.x=x0+(x*Math.PI/180)*ease(p); r.y=y0+(y*Math.PI/180)*ease(p); }); }
 function scaleHolder(f){ const s=holder.object3D.scale.x, t=Math.max(.3,Math.min(4,s*f)); tween(300,p=>holder.object3D.scale.setScalar(s+(t-s)*ease(p))); }
@@ -1285,7 +1289,7 @@ function buildDashboard(){
   items.forEach((it,i)=>{ const b=button(secMenu,{label:it.label,w:.17,h:.055,pos:`${(i%4-1.5)*.18} ${.07-Math.floor(i/4)*.07} 0`,onClick:()=>{ if(!it.stay) toggleSecMenu(false); it.fn(); }}); if(it.sec) modBtns3D.push(b); });
   secBtn=button(toolBar3D,{label:'Sections',w:.17,h:.055,pos:'-.52 .08 0',onClick:()=>toggleSecMenu()});
   button(toolBar3D,{label:'Reset',w:.11,h:.055,pos:'.42 .08 0',onClick:()=>{ resetHolder(); const g=groups[MODULES[state.module].id]; if(g&&g.e) realReset(g); }});
-  button(toolBar3D,{label:'Place here',w:.13,h:.055,pos:'.555 .08 0',onClick:()=>placeHere()});
+  button(toolBar3D,{label:'Recenter',w:.13,h:.055,pos:'.555 .08 0',onClick:()=>placeHere()});
   setTimeout(()=>toggleSecMenu(false),0);
   buildCredits();
 }
@@ -1750,7 +1754,8 @@ AFRAME.registerComponent('app',{
       setTimeout(refreshRays,100);
     };
     if(this.el.hasLoaded) start(); else this.el.addEventListener('loaded',start);
-    this.el.addEventListener('enter-vr',()=>$('ui').classList.add('min'));
+    this.el.addEventListener('enter-vr',()=>{ $('ui').classList.add('min');
+      setTimeout(()=>{ placeHere(true); try{ const rs=this.el.renderer.xr.getReferenceSpace(); rs&&rs.addEventListener&&rs.addEventListener('reset',()=>setTimeout(()=>placeHere(true),150)); }catch(e){} },700); });
   },
   tick(t,dt){
     const now=performance.now();
@@ -1817,7 +1822,7 @@ AFRAME.registerComponent('app',{
   <details>
     <summary>Using it on the Quest 3</summary>
     <p>Host this page on any HTTPS address (GitHub Pages works), open it in the Quest browser and tap <b>AR</b> for passthrough.</p>
-    <p><b>Hands:</b> point and pinch to press a button or highlight a part, or touch a button with your fingertip. Pinch on the model to grab and turn it.<br><b>Controllers:</b> aim the laser and pull the trigger.<br><b>Place here</b> moves the whole display in front of you and anchors it to the room.</p>
+    <p><b>Hands:</b> point and pinch to press a button or select a bone. Point at a bone and make a fist to pull it into your hand; turn your hand to look at it; make a fist with your other hand next to it and pull apart to enlarge; open your hand to let go (near its orange outline it snaps back in).<br><b>Controllers:</b> trigger presses buttons; grip grabs bones; thumbstick moves a held bone closer or farther (up/down) and resizes it (left/right).<br><b>Recenter</b> puts everything in front of you. It also happens on its own when you enter AR or use the Quest's recenter.</p>
     <p><b>Desktop:</b> drag to look around, W A S D to move, click to point.</p>
     <p><b>Class session:</b> on the laptop, type the class (like P3) and press Start class session. Students scan the QR code with the headset, open the link and choose Join class. Every headset then follows your section, view, tools and highlighted structure. Eyes on me hides the model on every headset until you release it.</p>
   </details>
